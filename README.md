@@ -1,0 +1,188 @@
+# jtree
+
+[![Go Reference](https://pkg.go.dev/badge/github.com/zc310/jtree.svg)](https://pkg.go.dev/github.com/zc310/jtree)
+
+一个 Go 风格的动态 JSON 库，支持路径读写、数组操作和 JSON 标准库互操作。
+当前模块要求 Go 1.18 或更高版本。JSON 解析由库内实现完成，语法和 Unicode
+处理以 `encoding/json` 为兼容目标。
+
+## 快速开始
+
+```go
+package main
+
+import (
+	"encoding/json"
+	"fmt"
+	"log"
+	"os"
+
+	"github.com/zc310/jtree"
+)
+
+func main() {
+	obj, err := jtree.Parse(`{"user":{"name":"Alice"}}`)
+	if err != nil {
+		log.Fatal(err)
+	}
+
+	if err := obj.Set("user.age", int64(18)); err != nil {
+		log.Fatal(err)
+	}
+	if err := obj.Set("items[0].name", "book"); err != nil {
+		log.Fatal(err)
+	}
+
+	value, found, err := obj.Get("user.name")
+	if err != nil {
+		log.Fatal(err)
+	}
+	if found {
+		name, err := value.String()
+		if err != nil {
+			log.Fatal(err)
+		}
+		fmt.Println(name)
+	}
+
+	if err := json.NewEncoder(os.Stdout).Encode(obj); err != nil {
+		log.Fatal(err)
+	}
+}
+```
+
+使用 `NewObject()` 或 `NewArray()` 可以创建空容器。`New(value)` 接受
+`encoding/json` 能够编码的 Go 值，包括结构体、map、切片和标量。
+`Value` 的零值表示 JSON null。
+
+## 路径
+
+| 路径 | 含义 |
+| --- | --- |
+| `user.name` | 对象的嵌套字段 |
+| `items[0].name` | 数组第一个元素的字段 |
+| `["a.b"]` | 名称为 `a.b` 的字段 |
+| `items[0]["a[1]"]` | 字段名包含方括号 |
+| `[""]` | 空字符串字段名 |
+| 空字符串 | 当前值本身 |
+
+未加引号的字段名可以包含有效 UTF-8 字符，`.`、`[`、`]` 除外。方括号中的
+字段名使用 JSON 双引号字符串语法，因此可以写 `["quote\""]` 或
+`["\u4f60\u597d"]`。数组索引是非负十进制整数，允许前导零（`[01]` 等同于 `[1]`）。方括号内不支持额外空白，
+也不支持单引号、负数或通配符。
+
+`Get(path)` 返回 `(*Value, found, error)`：
+
+- 字段不存在或数组下标超出范围：`found == false`，`error == nil`。
+- 字段存在且值为 JSON null：`found == true`，可以用 `value.IsNull()` 判断。
+- 路径格式错误或中途遇到不匹配的类型：返回错误。
+
+`Set(path, value)` 会按后续路径创建缺失的对象或数组。对数组来说，索引可以
+指向已有元素，或等于当前长度以追加元素；不允许跳过元素创建空洞。
+已有的 null 或其他类型不匹配的中间节点不会被自动覆盖，操作返回错误。
+设置空路径会替换当前值。`Set` 自身失败时不会修改树；传入值的自定义
+`MarshalJSON` 若有副作用，则由其自身负责。
+
+零值 `var v jtree.Value` 表示 JSON null，`v.Get("a")` 和 `v.Set("a", 1)`
+都会返回 `ErrTypeMismatch`。可先用 `v.Set("", jtree.NewObject())` 初始化根对象。
+
+`Delete(path)` 返回是否删除成功。删除数组元素会移动其后的元素；空路径
+不能删除。如果要将当前值设为 null，可以使用 `Set("", nil)`。
+
+对于不想按路径解释的字段名，可以使用 `Lookup(key)` 精确读取，例如：
+`obj.Lookup("a.b")`。`Keys()` 返回按字典序排列的对象键；数组可以使用
+`Len()`、`At(index)` 和 `Append(value)`。
+
+## 合并
+
+`Merge(value)` 将传入值合并到当前 `Value`。双方都是对象时，按字段递归合并；
+其他情况直接用传入值替换原值，包括数组、标量和 null。null 是普通值，不会删除字段。
+传入的 `*Value`、`Value` 或其他可转换为 JSON 的 Go 值会被复制。
+
+```go
+base, err := jtree.Parse(`{"user":{"name":"Alice","age":18},"tags":["old"]}`)
+if err != nil {
+    return err
+}
+if err := base.Merge(map[string]any{
+    "user": map[string]any{"age": 20},
+    "tags": []string{"new"},
+}); err != nil {
+    return err
+}
+// 结果：{"tags":["new"],"user":{"age":20,"name":"Alice"}}
+```
+
+传入值无法转换为 JSON 或包含循环引用时，`Merge` 返回错误且不会修改当前值。
+自定义 `MarshalJSON` 的副作用由其自身负责。对来自 `Get`、`Lookup` 或 `At`
+的节点调用 `Merge` 也会更新原树。
+
+## 数字和类型
+
+JSON 数字以 `json.Number` 保存，解析时不会先转成 `float64`。`Number()`
+返回数字文本。`Int64()` 在转换失败或溢出时返回错误，只接受整数字面量，
+例如 `1`；`1.0` 和 `1e0` 需要使用其他方式处理。`Float64()` 遵循 Go 的
+浮点转换规则，结果可能舍入，过小的数可能变成零，溢出时返回错误。
+`String()`、`Bool()` 等访问方法要求对应的 JSON 类型，不会隐式转换。
+
+可以使用 `errors.Is` 判断 `ErrInvalidPath`、`ErrTypeMismatch`、
+`ErrIndexOutOfRange` 等错误。路径不存在由 `found` 表示。
+
+## JSON 和数据所有权
+
+- `Parse`、`ParseBytes` 和 `Decode(io.Reader)` 各读取一个完整 JSON 值，
+  尾部只允许空白；语法和 Unicode 处理以 Go 的 `encoding/json` 为兼容目标，
+  错误文本不保证逐字一致。
+- `Parse(text)` 的结果可能直接引用输入字符串中的字段名、字符串值和数字文本，
+  不会复制它们。`ParseBytes(data)` 一次性复制完整输入，调用方之后可以重用或修改
+  `data`。长期持有某个字段的字符串或数字文本可能让整份输入副本留在内存中。
+  `Decode` 读取到 EOF 后直接解析内存中的完整文档。
+- `buf, err = v.MarshalTo(buf[:0])` 复用输出缓冲区。传入 `buf` 会在原有内容后
+  追加紧凑 JSON，不加换行。请使用返回的切片，扩容时底层数组可能改变。
+  出错时返回原切片，原长度以外的空间可能已被写入。
+- `Value` 和 `*Value` 实现了 `json.Marshaler`，`*Value` 实现了
+  `json.Unmarshaler`。`Encode(io.Writer)`
+  写出一个 JSON 值和一个换行符，也可以使用 `json.MarshalIndent` 格式化。
+- 当 `encoding/json` 把 JSON null 解码到 `*Value` 类型的字段时，它会将该指针
+  设为 nil；如果需要始终保留一个可调用的 null 节点，可使用 `Value` 值字段。
+- `Get`、`Lookup`、`At` 返回原树中的节点，通过它们修改会影响原树。如果节点
+  被删除或替换，之前取得的节点不会再连接到原位置。
+- `New`、`Set`、`Append`、`Merge` 会复制传入的数据，`Clone()` 返回独立的深拷贝。
+  `Interface()` 返回独立的 Go 数据，其中 JSON 数字仍是 `json.Number`。
+- 请通过 `*Value` 传递，不要按值复制 `Value`。并发修改，或者同时读取和修改
+  同一棵树时，需要由调用方同步。
+
+## 复用解析器
+
+批量处理 JSON 时，可以让同一个 `Parser` 复用节点、对象字段和数组空间。零值可直接使用。
+
+```go
+var p jtree.Parser
+for _, data := range documents {
+    v, err := p.ParseBytes(data)
+    if err != nil {
+        return err
+    }
+    process(v)
+}
+```
+
+`p.Parse(text)` 和 `p.ParseBytes(data)` 共用缓存。下次调用任一方法时，上次的树和
+所有子节点都会失效，即使这次解析失败。需要保留的节点请提前调用 `Clone()`。
+`ParseBytes` 会复制输入，返回后即可修改 `data`。已有字符串时可用 `p.Parse` 省去这次复制。
+
+每个 goroutine 使用独立的解析器，使用后不要复制解析器。下一次解析会清理上一份文档
+用过的存储，因此大文档之后即使只解析一份小文档，也要承担这次清理开销。
+如果接下来主要处理小文档，可以在用完大文档的结果后用 `p = jtree.Parser{}` 丢弃缓存。
+
+## 性能测试
+
+运行以下命令可以查看本库在不同大小文档上的解析、读取及序列化表现：
+
+```sh
+go test -run='^$' -bench=BenchmarkJSON -benchmem ./...
+```
+
+基准中的 `jtree-reused-parser` 复用了解析器。
+路径读取分别测试了字符串路径和逐段访问，前者包含路径解析开销。
+一次实测结果见 [BENCHMARK.md](BENCHMARK.md)。

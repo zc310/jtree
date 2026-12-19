@@ -1,0 +1,118 @@
+# 性能测试记录
+
+测试环境：Go 1.27.5，linux/amd64，AMD Ryzen 9 5950X。
+样本为生成的订单类 JSON：小样本 531 B，中样本 14,776 B，大样本 148,876 B。
+除非另有说明，基准使用 `-cpu=1` 单线程运行，每项运行三次取中位数。
+
+```sh
+go test -run='^$' -bench='^BenchmarkJSON$' -benchmem -benchtime=300ms -count=3 -cpu=1
+```
+
+## 解析与读取
+
+| 样本 | `ParseBytes` | 复用 `Parser` | `Parse(string)` | 标准库 `Decoder` | 解析并读取 `items[2].name` |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 531 B | 2.598 µs | 1.432 µs | 2.274 µs | 14.806 µs | 2.467 µs |
+| 14,776 B | 69.169 µs | 42.810 µs | 66.597 µs | 399.858 µs | 73.436 µs |
+| 148,876 B | 887.633 µs | 419.076 µs | 800.893 µs | 4,346.998 µs | 864.526 µs |
+
+标准库 `Decoder` 使用 `UseNumber` 解码为 `any`（`map`/`[]any`）；本库解析为
+`*Value` 节点树。复用 `Parser` 时，上次返回的节点树会在下次解析开始后失效，
+需要保留时请先 `Clone()`。
+
+解析分配（`B/op` / `allocs/op`）：
+
+| 样本 | `ParseBytes` | 复用 `Parser` | `Parse(string)` |
+| --- | ---: | ---: | ---: |
+| 531 B | 3,936 B / 12 | 576 B / 1 | 3,360 B / 11 |
+| 14,776 B | 111,064 B / 219 | 16,394 B / 1 | 94,683 B / 218 |
+| 148,876 B | 1,026,744 B / 2,110 | 156,715 B / 4 | 871,455 B / 2,109 |
+
+`Parse(string)` 的字符串和数字文本直接引用不可变输入；`ParseBytes` 会复制这些
+内容，因此调用方可以直接重用输入切片。
+
+已解析节点上的字段读取：
+
+| 访问方式 | 耗时 | B/op | allocs/op |
+| --- | ---: | ---: | ---: |
+| 字符串路径 `Get("items[2].name")` | 约 45.2 ns | 0 | 0 |
+| `Lookup` / `At` 逐段访问 | 约 19.1 ns | 0 | 0 |
+
+前者包含解析路径字符串的开销；两者都不重新解析 JSON。
+
+## 序列化
+
+| 样本 | `json.Marshal(value)` | `value.MarshalJSON()` |
+| --- | ---: | ---: |
+| 531 B | 1.535 µs（1,200 B，3 allocs） | 0.578 µs（624 B，2 allocs） |
+| 14,776 B | 39.042 µs（32,817 B，3 allocs） | 15.504 µs（16,432 B，2 allocs） |
+| 148,876 B | 419.734 µs（311,351 B，3 allocs） | 174.937 µs（155,696 B，2 allocs） |
+
+两种方式都会生成新的输出缓冲区，并按字典序输出对象键，与 `encoding/json`
+的确定性输出一致。
+
+## 流式读写与缓冲区复用
+
+14,776 B 样本：
+
+```sh
+go test -run='^$' -bench='^BenchmarkJSONIO$' -benchmem -benchtime=300ms -count=3 -cpu=1
+```
+
+| 操作 | 耗时 | B/op | allocs/op |
+| --- | ---: | ---: | ---: |
+| `Decode`（`bytes.Reader`，支持 `io.WriterTo`） | 81.559 µs | 111,096 | 220 |
+| `Decode`（包装隐藏 `io.WriterTo`） | 80.797 µs | 111,100 | 220 |
+| `MarshalTo` 复用调用方缓冲区 | 12.899 µs | 0 | 0 |
+| `Encode` 写入 `io.Discard` | 16.975 µs | 16,384 | 1 |
+
+`MarshalTo` 的基准在计时前分配了足够的容量；需要扩容、对 map 的键排序或
+处理特殊转义时仍可能分配内存。
+
+## 其他基准
+
+### 小值
+
+```sh
+go test -run='^$' -bench='^BenchmarkSmallValues$' -benchmem -benchtime=300ms -count=3 -cpu=1
+```
+
+| 操作 | 耗时 | B/op | allocs/op |
+| --- | ---: | ---: | ---: |
+| `ParseBytes("[1,2,3]")` | 147.2 ns | 224 | 4 |
+| `Set("a", 1)` | 57.9 ns | 48 | 1 |
+| `Set("a", "hello")` | 63.2 ns | 48 | 1 |
+| `Set("a", 1e21)` | 109.7 ns | 53 | 2 |
+
+### 频繁变化的字段顺序
+
+`BenchmarkChangingKeys` 解析 100 个两种字段顺序交替出现的小对象，末尾为
+`null`，复用同一个 `Parser`：
+
+| 耗时 | 吞吐 | B/op | allocs/op |
+| ---: | ---: | ---: | ---: |
+| 24.088 µs | 224.42 MB/s | 6,149 | 1 |
+
+`Parser` 在前 16 层各缓存最多两种小对象字段顺序，键名逐个匹配，未匹配的部分
+按常规流程解析。字段变化频繁、转义较多或对象超过 8 个字段时，缓存收益会减小。
+
+### 并行序列化
+
+`BenchmarkMarshalParallel` 使用 `json.Marshal(value)` 并发序列化同一棵已解析的树，
+默认 32 个逻辑 CPU：
+
+```sh
+go test -run='^$' -bench='^BenchmarkMarshalParallel$' -benchmem -benchtime=300ms -count=3
+```
+
+| 样本 | 耗时 | 吞吐 | B/op | allocs/op |
+| --- | ---: | ---: | ---: | ---: |
+| 531 B | 345.4 ns | 1,537.29 MB/s | 1,201 | 3 |
+| 14,776 B | 6.004 µs | 2,461.22 MB/s | 32,887 | 3 |
+| 148,876 B | 34.913 µs | 4,264.19 MB/s | 311,817 | 3 |
+
+## 说明
+
+- 本库的 JSON 解析以 `encoding/json` 为语法和 Unicode 兼容目标，但错误文本
+  不保证逐字一致。测试通过与标准库的随机对照验证接受、拒绝和解析结果。
+- 以上结果仅适用于所列机器、样本和操作，不包含修改性能。
