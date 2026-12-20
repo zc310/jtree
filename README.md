@@ -71,7 +71,28 @@ func main() {
 `["\u4f60\u597d"]`。数组索引是非负十进制整数，允许前导零（`[01]` 等同于 `[1]`）。方括号内不支持额外空白，
 也不支持单引号、负数或通配符。
 
-`Get(path)` 返回 `(*Value, found, error)`：
+只需要结果时，可以用便捷方法或包级泛型函数：
+
+```go
+name := obj.GetStr("user.name", "匿名")
+age := obj.GetInt("user.age", 18)
+id := obj.GetInt64("user.id")
+price := obj.GetFloat("items[0].price")
+active := obj.GetBool("user.active", true)
+ids := jtree.Get[[]int](obj, "ids")
+users := jtree.Get[[]User](obj, "users")
+for _, item := range obj.GetArray("items") {
+    fmt.Println(item.GetStr("name"))
+}
+```
+
+路径无效、字段缺失、节点为 null、接收者为 nil 或转换失败时，返回第一个默认值，
+未指定则返回类型零值。空路径读取当前节点。`GetArray` 返回 `[]*Value` 浅拷贝，
+节点仍指向原树；读取失败返回 nil，空数组返回非 nil 的空切片。
+泛型读取强类型数组时，任一元素转换失败则整个结果回退。结构体和 map 按
+`encoding/json` 的规则解码。
+
+需要区分失败原因时，`Get(path)` 返回 `(*Value, found, error)`：
 
 - 字段不存在或数组下标超出范围：`found == false`，`error == nil`。
 - 字段存在且值为 JSON null：`found == true`，可以用 `value.IsNull()` 判断。

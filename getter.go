@@ -1,0 +1,140 @@
+package jtree
+
+import (
+	"encoding/json"
+	"reflect"
+	"strconv"
+)
+
+// GetInt reads an integer at path, defaulting as described by Get.
+func (v *Value) GetInt(path string, def ...int) int {
+	return Get[int](v, path, def...)
+}
+
+// GetInt64 reads an int64 at path, defaulting as described by Get.
+func (v *Value) GetInt64(path string, def ...int64) int64 {
+	return Get[int64](v, path, def...)
+}
+
+// GetFloat reads a number at path, defaulting as described by Get.
+func (v *Value) GetFloat(path string, def ...float64) float64 {
+	return Get[float64](v, path, def...)
+}
+
+// GetStr reads a string at path, defaulting as described by Get.
+func (v *Value) GetStr(path string, def ...string) string {
+	return Get[string](v, path, def...)
+}
+
+// GetBool reads a boolean at path, defaulting as described by Get.
+func (v *Value) GetBool(path string, def ...bool) bool {
+	return Get[bool](v, path, def...)
+}
+
+// GetArray returns a shallow copy of the array at path, or nil on failure.
+// The nodes, including JSON null nodes, belong to the original tree.
+func (v *Value) GetArray(path string) []*Value {
+	return Get[[]*Value](v, path)
+}
+
+// Get reads path as T. Missing or invalid paths, nil receivers, JSON null
+// and conversion failures return the first default, or the zero value of T.
+// An empty path selects v. Use v.Get to distinguish lookup errors.
+func Get[T any](v *Value, path string, def ...T) T {
+	node, found, err := v.Get(path)
+	if err == nil && found && node.kind != KindNull {
+		var result T
+		if readInto(node, &result) {
+			return result
+		}
+	}
+	if len(def) > 0 {
+		return def[0]
+	}
+	var zero T
+	return zero
+}
+
+func readInto(v *Value, dst any) bool {
+	switch out := dst.(type) {
+	case *int:
+		if v.kind != KindNumber {
+			return false
+		}
+		n, err := strconv.Atoi(v.text)
+		*out = n
+		return err == nil
+	case *int64:
+		n, err := v.Int64()
+		*out = n
+		return err == nil
+	case *float64:
+		n, err := v.Float64()
+		*out = n
+		return err == nil
+	case *string:
+		*out = v.text
+		return v.kind == KindString
+	case *bool:
+		*out = v.boolean
+		return v.kind == KindBool
+	case **Value:
+		*out = v
+		return true
+	case *[]*Value:
+		if v.kind != KindArray {
+			return false
+		}
+		*out = append([]*Value{}, v.data.([]*Value)...)
+		return true
+	case *[]int:
+		return readSlice(v, out)
+	case *[]int64:
+		return readSlice(v, out)
+	case *[]float64:
+		return readSlice(v, out)
+	case *[]string:
+		return readSlice(v, out)
+	case *[]bool:
+		return readSlice(v, out)
+	}
+
+	// encoding/json silently accepts null for non-nullable elements and
+	// truncates or pads fixed arrays. Reject those conversions first.
+	t := reflect.TypeOf(dst).Elem()
+	if t.Kind() == reflect.Slice || t.Kind() == reflect.Array {
+		if v.kind != KindArray {
+			return false
+		}
+		items := v.data.([]*Value)
+		if t.Kind() == reflect.Array && len(items) != t.Len() {
+			return false
+		}
+		switch t.Elem().Kind() {
+		case reflect.Ptr, reflect.Map, reflect.Slice, reflect.Interface:
+		default:
+			for _, item := range items {
+				if item.kind == KindNull {
+					return false
+				}
+			}
+		}
+	}
+	data, err := v.MarshalTo(nil)
+	return err == nil && json.Unmarshal(data, dst) == nil
+}
+
+func readSlice[T any](v *Value, dst *[]T) bool {
+	if v.kind != KindArray {
+		return false
+	}
+	items := v.data.([]*Value)
+	result := make([]T, len(items))
+	for i, item := range items {
+		if !readInto(item, &result[i]) {
+			return false
+		}
+	}
+	*dst = result
+	return true
+}
