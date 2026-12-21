@@ -232,6 +232,31 @@ value, found, err := last.Get(obj)
 固定路径可用 `MustCompilePath` 初始化；语法错误会触发 panic，外部输入请用
 `CompilePath`。`Path.Append` 会先转换全部参数，转换失败不会追加部分元素。
 
+## JSON Pointer（RFC 6901）
+
+`GetPointer` 接收普通字符串形式的 JSON Pointer，例如 `/users/0/name`。
+空字符串表示根节点，`/` 表示空键。字段名中的 `~` 写成 `~0`，`/` 写成
+`~1`，点和方括号无需转义。不接受以 `#` 开头的 URI 片段，也不做百分号解码。
+
+```go
+obj, err := jtree.Parse(`{"users":[{"a/b":"Alice"}]}`)
+if err != nil {
+    return err
+}
+name, found, err := obj.GetPointer("/users/0/a~1b")
+```
+
+对象中的 `0`、`01` 和 `-` 都是字面键名。数组只接受无前导零的非负十进制
+下标，`-` 表示末尾之后不存在的元素。字段缺失、数组越界或数组中的 `-`
+返回 `(nil, false, nil)`；JSON `null` 仍算命中。非法语法返回 `ErrInvalidPath`，
+继续访问标量的子节点返回 `ErrTypeMismatch`，可用 `errors.Is` 判断。
+
+重复查询可用 `CompilePointer` 或 `MustCompilePointer`，再调用 `pointer.Get(obj)`。
+数组下标格式在实际遇到数组时才校验。`Path.JSONPointer()` 可将已编译的
+普通路径转换为指针，例如 `users[0].name` 转为 `/users/0/name`。负数下标依赖
+具体数组长度，无法直接转换。指针在每一层按实际节点类型解释，转换后应在
+相同结构的文档上使用。
+
 ## 遍历 JSON
 
 `(*Value).Walk` 按深度优先顺序访问根节点和所有子节点，先访问父节点。

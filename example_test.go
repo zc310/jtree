@@ -48,6 +48,25 @@ func ExampleSet() {
 	// Output: {"items":[{"id":1}]}
 }
 
+func ExampleValue_GetPointer() {
+	obj, err := jtree.Parse(`{"users":[{"a/b":"Alice"}]}`)
+	if err != nil {
+		panic(err)
+	}
+	node, found, err := obj.GetPointer("/users/0/a~1b")
+	if err != nil {
+		panic(err)
+	}
+	if found {
+		name, err := node.String()
+		if err != nil {
+			panic(err)
+		}
+		fmt.Println(name)
+	}
+	// Output: Alice
+}
+
 func ExampleValue_Walk() {
 	obj, err := jtree.Parse(`{"metadata":{"x":null},"items":[null,{"a.b":null}]}`)
 	if err != nil {
