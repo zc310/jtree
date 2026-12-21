@@ -278,14 +278,11 @@ func (op patchOperation) apply(root *Value, budget *int) error {
 				return err
 			}
 		} else {
-			encoded, err := item.MarshalTo(nil)
-			if err != nil {
-				return err
-			}
-			if len(encoded) > *budget {
+			remaining := chargeCopy(item, *budget)
+			if remaining < 0 {
 				return ErrPatchLimit
 			}
-			*budget -= len(encoded)
+			*budget = remaining
 			item = item.Clone()
 		}
 		return op.dst.patchWrite(root, "add", item)

@@ -27,6 +27,25 @@ go test -run '^$' -bench '^Benchmark(PatchReuse|CompilePatch)$' -benchmem -bench
 `ApplyPatch` 包含解析补丁和执行，`CompilePatch` 只编译补丁；`Patch.Apply`
 复用已编译的补丁，计时包含目标文档的解析和序列化。目标文档为 `{"version":1}`。
 
+### JSON Patch 的 copy 额度检查
+
+使用同一台机器和 Go 1.28rc1，默认 `-cpu=32`，每项运行两次。只测已编译的
+单条 `copy` 操作，源字段为 64 KiB 字符串，目标字段反复覆盖。计时不包括
+解析文档、创建事务副本或序列化最终结果。
+
+```sh
+go test -run '^$' -bench '^BenchmarkPatchCopy$' -benchmem -benchtime=250ms -count=2
+```
+
+| 样本 | 序列化后计数 | 直接计数 | 每次分配字节数（前 → 后） |
+| --- | ---: | ---: | ---: |
+| 普通 ASCII | 29.79 µs | 20.85–21.28 µs | 约 74 KB → 48 B |
+| 含大量 `<`、`>`、换行 | 332–342 µs | 59–60 µs | 约 568 KB → 48 B |
+| 同一转义样本，剩余额度 1 KiB | 330–338 µs | 20–21 ns | 约 568 KB → 0 B |
+
+最后一项的原始字符串已经超过剩余额度，读取长度即可判定失败。复杂对象仍需
+遍历节点，成功复制数组和对象也需要为副本分配内存。
+
 ## 解析与读取
 
 | 样本 | `ParseBytes` | 复用 `Parser` | `Parse(string)` | 标准库 `Decoder` | 解析并读取 `items[2].name` |
