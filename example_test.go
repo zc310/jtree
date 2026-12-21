@@ -136,6 +136,28 @@ func ExampleEdit() {
 	// Output: {"items":[1,2,4]}
 }
 
+func ExampleCompact() {
+	text, err := jtree.Compact(`{ "z": 1.20, "a": "x  y" }`)
+	if err != nil {
+		panic(err)
+	}
+	fmt.Println(text)
+	// Output: {"z":1.20,"a":"x  y"}
+}
+
+func ExamplePretty() {
+	text, err := jtree.Pretty(`{"id":42,"active":true}`)
+	if err != nil {
+		panic(err)
+	}
+	fmt.Println(text)
+	// Output:
+	// {
+	//   "id": 42,
+	//   "active": true
+	// }
+}
+
 func ExampleRename() {
 	text, err := jtree.Rename(`{"users":[{"id":1}]}`, "users[-1].id", "user_id")
 	if err != nil {

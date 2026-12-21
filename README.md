@@ -254,11 +254,26 @@ err := obj.Walk(func(path string, node *jtree.Value) error {
 提前结束并让 `Walk` 返回 `nil`。其他错误原样返回。遍历期间请勿修改树或
 复用解析器。需要批量修改时，可以先收集路径，再在遍历结束后操作。
 
-## 校验 JSON
+## 校验与格式化 JSON
 
 `jtree.Valid(text)` 和 `jtree.ValidBytes(data)` 判断输入是否恰好包含一个完整的
 JSON 值，允许首尾空白。它们使用 `encoding/json` 的语法校验，不构建树。
 解析和一次性修改已经包含校验，无需提前调用。
+
+`Compact` 去除字符串以外的多余空白，`Pretty` 默认使用两个空格缩进。
+可传入一个仅含空格或制表符的缩进字符串；传入 `""` 时只换行、不缩进。
+两者都校验完整输入，保留字段顺序、重复键、数字写法和字符串转义，末尾不加换行。
+
+```go
+small, err := jtree.Compact(`{ "z": 1.20, "a": [1, 2] }`)
+if err != nil {
+    return err
+}
+text, err := jtree.Pretty(small, "\t")
+```
+
+`CompactBytes` 和 `PrettyBytes` 不修改输入，返回独立的切片。出错时字符串
+版本返回 `""`，字节版本返回 `nil`，同时返回错误。
 
 ## 一次性修改 JSON
 
