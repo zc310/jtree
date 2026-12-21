@@ -57,6 +57,19 @@ func ExampleGetMany() {
 	// Output: "Alice" 2 true
 }
 
+func ExampleEdit() {
+	text, err := jtree.Edit(`{"items":[1],"secret":true}`,
+		jtree.WithAppend("items", 2, 3),
+		jtree.WithSet("items[-1]", 4),
+		jtree.WithDelete("secret"),
+	)
+	if err != nil {
+		panic(err)
+	}
+	fmt.Println(text)
+	// Output: {"items":[1,2,4]}
+}
+
 func ExampleAppend() {
 	text, err := jtree.Append(`{}`, "items", "pen", "book")
 	if err != nil {

@@ -36,7 +36,7 @@ func editInput(data []byte, values ...any) string {
 type editOp uint8
 
 const (
-	editSet editOp = iota
+	editSet editOp = iota + 1
 	editDelete
 	editAppend
 )
@@ -76,37 +76,42 @@ func editJSON(text, path string, op editOp, values ...any) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
+	if err := applyEdit(v, path, op, values); err != nil {
+		return nil, err
+	}
+	return v.MarshalTo(nil)
+}
+
+func applyEdit(v *Value, path string, op editOp, values []any) error {
 	switch op {
 	case editAppend:
 		arr, found, err := v.Get(path)
 		if err != nil {
-			return nil, err
+			return err
 		}
 		if !found {
 			arr = NewArray()
 		}
 		if err := arr.require(KindArray); err != nil {
-			return nil, err
+			return err
 		}
 		for _, item := range values {
 			if err := arr.Append(item); err != nil {
-				return nil, err
+				return err
 			}
 		}
 		if !found {
-			if err := v.Set(path, arr); err != nil {
-				return nil, err
-			}
+			return v.Set(path, arr)
 		}
+		return nil
 	case editDelete:
-		_, err = v.Delete(path)
+		_, err := v.Delete(path)
+		return err
 	case editSet:
-		err = v.Set(path, values[0])
+		return v.Set(path, values[0])
+	default:
+		return errInvalidChange
 	}
-	if err != nil {
-		return nil, err
-	}
-	return v.MarshalTo(nil)
 }
 
 // Delete parses one complete JSON value, removes the field or array element

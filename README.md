@@ -234,6 +234,24 @@ text, err := jtree.Append(`{"items":[1]}`, "items", 2, 3) // {"items":[1,2,3]}
 输出不保证保留原始空白、字段顺序或转义形式。字节版本不会修改输入，返回的
 切片与输入相互独立。出错时，函数返回错误，字符串结果为 `""`，字节结果为 `nil`。
 
+## 批量修改
+
+`Edit` 和 `EditBytes` 只解析、序列化各一次，按顺序执行修改。数组下标会按
+每一步执行时的内容重新计算。可以将修改保存为 `[]jtree.Change` 后重复使用。
+
+```go
+text, err := jtree.Edit(`{"items":[1],"secret":true}`,
+    jtree.WithAppend("items", 2, 3),
+    jtree.WithSet("items[-1]", 4),
+    jtree.WithDelete("secret"),
+)
+// {"items":[1,2,4]}
+```
+
+未提供修改时返回重新序列化的紧凑 JSON。任一步失败即停止，错误包含从 1 开始的
+操作序号和路径，支持 `errors.Is`。失败时 `Edit` 返回空字符串，`EditBytes`
+返回 `nil`，不返回中间结果。自定义 `MarshalJSON` 的外部副作用无法撤销。
+
 ## 合并
 
 `Merge(value)` 将传入值合并到当前 `Value`。双方都是对象时，按字段递归合并；

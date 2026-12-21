@@ -1,0 +1,56 @@
+package jtree
+
+import (
+	"errors"
+	"fmt"
+)
+
+var errInvalidChange = errors.New("jtree: invalid change")
+
+// Change describes one operation for [Edit]. The zero value is invalid.
+// Values are converted when the change runs.
+type Change struct {
+	op     editOp
+	path   string
+	values []any
+}
+
+// WithSet assigns value at path using [Value.Set] rules.
+func WithSet(path string, value any) Change {
+	return Change{editSet, path, []any{value}}
+}
+
+// WithDelete removes path if present.
+func WithDelete(path string) Change {
+	return Change{op: editDelete, path: path}
+}
+
+// WithAppend appends values to the array at path using [Append] rules.
+func WithAppend(path string, values ...any) Change {
+	return Change{editAppend, path, append([]any(nil), values...)}
+}
+
+// Edit parses text once, applies changes in order, and returns compact JSON.
+// Each change sees all earlier changes. Errors return an empty string.
+func Edit(text string, changes ...Change) (string, error) {
+	out, err := editBatch(text, changes)
+	return string(out), err
+}
+
+// EditBytes is like [Edit] but returns an independent slice or nil on error.
+func EditBytes(data []byte, changes ...Change) ([]byte, error) {
+	return editBatch(string(data), changes)
+}
+
+func editBatch(text string, changes []Change) ([]byte, error) {
+	v, err := Parse(text)
+	if err != nil {
+		return nil, err
+	}
+	for i, change := range changes {
+		if err := applyEdit(v, change.path, change.op, change.values); err != nil {
+			return nil, fmt.Errorf("jtree: change %d at %q: %w", i+1, change.path, err)
+		}
+	}
+	return v.MarshalTo(nil)
+}
