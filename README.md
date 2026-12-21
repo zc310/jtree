@@ -566,6 +566,10 @@ JSON 数字以 `json.Number` 保存，解析时不会先转成 `float64`。`Numb
 浮点转换规则，结果可能舍入，过小的数可能变成零，溢出时返回错误。
 `String()`、`Bool()` 等访问方法要求对应的 JSON 类型，不会隐式转换。
 
+`GetInt` 的范围取决于目标平台的 `int` 宽度。跨平台读取可能超过 32 位的
+整数时，请使用 `GetInt64` 或 `Int64()`。路径中的数组下标也必须能用 `int`
+表示，超出范围时返回 `ErrInvalidPath`。
+
 可以使用 `errors.Is` 判断 `ErrInvalidPath`、`ErrTypeMismatch`、
 `ErrIndexOutOfRange` 等错误。路径不存在由 `found` 表示。
 
@@ -639,6 +643,25 @@ for _, data := range documents {
 每个 goroutine 使用独立的解析器，使用后不要复制解析器。下一次解析会清理上一份文档
 用过的存储，因此大文档之后即使只解析一份小文档，也要承担这次清理开销。
 如果接下来主要处理小文档，可以在用完大文档的结果后用 `p = jtree.Parser{}` 丢弃缓存。
+
+## 兼容性测试
+
+[测试工作流](.github/workflows/test.yml) 在 Linux、Windows 和 macOS 上运行测试。
+Linux 还覆盖最低支持版本 Go 1.18、386、ARM64、纯 Go 扫描和竞态检测。
+本地可用以下命令检查默认实现和纯 Go 实现：
+
+```sh
+go test ./...
+go test -tags=purego ./...
+go vet ./...
+```
+
+在 amd64 或 arm64 上可额外对照汇编和纯 Go 扫描结果，检查转义引号、
+括号和跨块字符串的处理：
+
+```sh
+go test -run '^$' -fuzz '^FuzzBlockScanner$' -fuzztime=30s .
+```
 
 ## 性能测试
 

@@ -2,7 +2,11 @@
 
 package jtree
 
-import "testing"
+import (
+	"encoding/json"
+	"strings"
+	"testing"
+)
 
 func TestStructuralMasks(t *testing.T) {
 	var buf [64]byte
@@ -27,4 +31,27 @@ func TestStructuralMasks(t *testing.T) {
 			}
 		}
 	}
+}
+
+func FuzzBlockScanner(f *testing.F) {
+	f.Add(`"}][{`, uint8(31))
+	f.Add(`\\\"[]`, uint8(0))
+	f.Add("中文\n\t", uint8(63))
+	f.Fuzz(func(t *testing.T, text string, offset uint8) {
+		quoted, err := json.Marshal(text)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// Move escaped quotes and brackets across vector boundaries. The
+		// suffix belongs to the enclosing array and must not be consumed.
+		prefix := strings.Repeat(" ", int(offset)%64)
+		value := `[` + prefix + `{"s":` + string(quoted) + `},` + strings.Repeat(`[{"k":"}["}],`, 12) + `0]`
+		data := []byte(value + `,42]`)
+		vector := quickScanner{data: data}
+		scalar := quickScanner{data: data}
+		if !vector.skipBlocks(1) || !scalar.skipScalar(1, 1, 2) ||
+			vector.pos != len(value) || scalar.pos != vector.pos {
+			t.Fatalf("offset %d: vector=%d scalar=%d want=%d", offset, vector.pos, scalar.pos, len(value))
+		}
+	})
 }
