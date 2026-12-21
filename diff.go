@@ -4,8 +4,8 @@ import "fmt"
 
 // Diff returns ordered changes that transform before into after using [Edit].
 // It ignores whitespace, object order and string escape spelling. Number
-// spelling is significant. Arrays are compared by index, so the resulting
-// changes need not be minimal. This is a jtree change list, not JSON Patch.
+// spelling is significant. Arrays with different lengths retain matching
+// prefixes and suffixes. The changes need not be minimal.
 func Diff(before, after string) ([]Change, error) {
 	left, right, err := parseDiffInputs(before, after)
 	if err != nil {
@@ -142,23 +142,59 @@ func (d *differ) object(path []byte, left, right *Value) {
 	}
 }
 
-func (d *differ) array(path []byte, left, right []*Value) {
+func (d *differ) index(path []byte, i int) []byte {
 	if d.patch != nil {
-		d.patchArray(path, left, right)
-		return
+		return pointerAt(path, i)
 	}
-	for i := 0; i < minInt(len(left), len(right)); i++ {
-		d.compare(appendPathIndex(path, i), left[i], right[i])
+	return appendPathIndex(path, i)
+}
+
+func (d *differ) array(path []byte, left, right []*Value) {
+	// Prefer a common prefix when repeated values make the insertion
+	// ambiguous. Never let the suffix overlap that prefix.
+	start, a, b := 0, len(left), len(right)
+	if a != b {
+		for start < minInt(a, b) && equalJSON(left[start], right[start]) {
+			start++
+		}
+		for a > start && b > start && equalJSON(left[a-1], right[b-1]) {
+			a--
+			b--
+		}
+	}
+	for i := start; i < minInt(a, b); i++ {
+		if left[i].kind != KindObject && left[i].kind != KindArray && equalJSON(left[i], right[i]) {
+			continue
+		}
+		d.compare(d.index(path, i), left[i], right[i])
 	}
 	// Delete from the end so earlier indexes stay valid.
-	for i := len(left) - 1; i >= len(right); i-- {
-		d.changes = append(d.changes, WithDelete(string(appendPathIndex(path, i))))
+	for i := a - 1; i >= b; i-- {
+		d.remove(d.index(path, i))
 	}
-	if len(right) > len(left) {
-		extra := make([]any, len(right)-len(left))
-		for i, child := range right[len(left):] {
-			extra[i] = d.value(child)
+	if b <= a {
+		return
+	}
+	// JSON Patch adds one value per operation. Edit can insert the entire
+	// run at once, moving the unchanged suffix only once.
+	if d.patch != nil {
+		for i := a; i < b; i++ {
+			if b == len(right) {
+				d.set(append(path, '/', '-'), right[i], true)
+			} else {
+				d.set(pointerAt(path, i), right[i], true)
+			}
 		}
-		d.changes = append(d.changes, Change{op: editAppend, path: string(path), values: extra})
+		return
 	}
+	extra := make([]any, b-a)
+	for i, child := range right[a:b] {
+		extra[i] = d.value(child)
+	}
+	op := editAppend
+	if b < len(right) {
+		op = editInsert
+		path = appendPathIndex(path, a)
+	}
+	d.changes = append(d.changes, Change{op: op, path: string(path), values: extra})
 }

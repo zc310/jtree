@@ -113,7 +113,7 @@ func objectPatch(path []byte, left, right *Value) (*Value, error) {
 	return &Value{kind: KindObject, data: changes}, nil
 }
 
-// Arrays are atomic in merge patches, including any nested object members.
+// Compare JSON values without normalizing number spelling.
 func equalJSON(a, b *Value) bool {
 	return compareJSON(a, b, false)
 }
@@ -137,15 +137,39 @@ func compareJSON(a, b *Value, numeric bool) bool {
 			}
 		}
 	case KindObject:
-		keys, _ := a.Keys()
-		n, _ := b.Len()
-		if n != len(keys) {
+		na, _ := a.Len()
+		nb, _ := b.Len()
+		if na != nb {
 			return false
 		}
-		for _, key := range keys {
-			x, _ := a.lookup(key)
-			y, ok := b.lookup(key)
-			if !ok || !compareJSON(x, y, numeric) {
+		// Compact fields are already sorted. If either side is a map,
+		// iterate the other side and look up each key without sorting.
+		am, aMap := a.data.(map[string]*Value)
+		bm, bMap := b.data.(map[string]*Value)
+		if aMap && bMap {
+			for key, child := range am {
+				if other, ok := bm[key]; !ok || !compareJSON(child, other, numeric) {
+					return false
+				}
+			}
+			return true
+		}
+		if aMap {
+			a, b = b, a
+			bm, bMap = am, true
+		}
+		x := *a.data.(*fields)
+		if bMap {
+			for _, entry := range x {
+				if other, ok := bm[entry.key]; !ok || !compareJSON(entry.value, other, numeric) {
+					return false
+				}
+			}
+			return true
+		}
+		y := *b.data.(*fields)
+		for i, entry := range x {
+			if entry.key != y[i].key || !compareJSON(entry.value, y[i].value, numeric) {
 				return false
 			}
 		}

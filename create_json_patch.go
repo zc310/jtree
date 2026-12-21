@@ -79,30 +79,3 @@ func (w *patchWriter) write(op string, path []byte, value *Value) {
 func pointerAt(path []byte, index int) []byte {
 	return strconv.AppendInt(append(path, '/'), int64(index), 10)
 }
-
-func (d *differ) patchArray(path []byte, left, right []*Value) {
-	// Trim a common suffix only when indexes shift. Compare the rest in
-	// order so equal-length arrays never need a second traversal.
-	a, b := len(left), len(right)
-	if a != b {
-		for a > 0 && b > 0 && equalJSON(left[a-1], right[b-1]) {
-			a--
-			b--
-		}
-	}
-	for i := 0; i < minInt(a, b); i++ {
-		d.compare(pointerAt(path, i), left[i], right[i])
-	}
-	for i := a - 1; i >= b; i-- {
-		d.remove(pointerAt(path, i))
-	}
-	for i := a; i < b; i++ {
-		var dst []byte
-		if b == len(right) {
-			dst = append(path, '/', '-')
-		} else {
-			dst = pointerAt(path, i)
-		}
-		d.set(dst, right[i], true)
-	}
-}

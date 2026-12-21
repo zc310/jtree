@@ -2,8 +2,52 @@ package jtree
 
 import (
 	"errors"
+	"strconv"
+	"strings"
 	"testing"
 )
+
+func BenchmarkDiffArray(b *testing.B) {
+	var items []string
+	for i := 0; i < 3000; i++ {
+		items = append(items, strconv.Itoa(i))
+	}
+	before := "[" + strings.Join(items, ",") + "]"
+	for _, tc := range []struct{ name, after string }{
+		{"Prepend", "[-1," + before[1:]},
+		{"MiddleInsert", strings.Replace(before, ",1500,", ",-1,-2,1500,", 1)},
+		{"MiddleDelete", strings.Replace(before, ",1500,", ",", 1)},
+		{"Append", before[:len(before)-1] + ",3000]"},
+		{"Unchanged", before},
+	} {
+		b.Run(tc.name, func(b *testing.B) {
+			b.ReportAllocs()
+			var changes []Change
+			var err error
+			for i := 0; i < b.N; i++ {
+				changes, err = Diff(before, tc.after)
+				if err != nil {
+					b.Fatal(err)
+				}
+			}
+			b.ReportMetric(float64(len(changes)), "changes/op")
+		})
+	}
+}
+
+func BenchmarkDiffObjectArray(b *testing.B) {
+	const row = `{"id":1,"name":"Alice","meta":{"active":true}}`
+	before := "[" + strings.Repeat(row+",", 999) + row + "]"
+	after := `[{"id":0},` + before[1:]
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		changes, err := Diff(before, after)
+		if err != nil || len(changes) != 1 {
+			b.Fatalf("changes=%d, error=%v", len(changes), err)
+		}
+	}
+}
 
 func TestDiff(t *testing.T) {
 	for _, tc := range []struct {
@@ -16,6 +60,14 @@ func TestDiff(t *testing.T) {
 		{`null`, `[false,1e1000]`, []string{"set:"}},
 		{`[0,false,true,3]`, `[0,true]`, []string{"set:[1]", "delete:[3]", "delete:[2]"}},
 		{`[]`, `[1,2,null]`, []string{"append:"}},
+		{`[1,2,3]`, `[0,1,2,3]`, []string{"insert:[0]"}},
+		{`[1,4,5]`, `[1,2,3,4,5]`, []string{"insert:[1]"}},
+		{`[1,2,3,4,5]`, `[1,4,5]`, []string{"delete:[2]", "delete:[1]"}},
+		{`[1,1]`, `[1,1,1]`, []string{"append:"}},
+		{`[1,1,1]`, `[1,1]`, []string{"delete:[2]"}},
+		{`{"a.b":[{"x":1},2]}`, `{"a.b":[{"x":2},3,2]}`, []string{`set:["a.b"][0].x`, `insert:["a.b"][1]`}},
+		{`[1,{"a":1,"b":2}]`, `[1,null,{"b":2,"a":1}]`, []string{"insert:[1]"}},
+		{`[1,2]`, `[1,0,2.0]`, []string{"set:[1]", "append:"}},
 		{`{"z":1,"a.b":[{"":true}]}`, `{"a.b":[{"":null},2],"new":{}}`,
 			[]string{`set:["a.b"][0][""]`, `append:["a.b"]`, "set:new", "delete:z"}},
 		{`{"old":null}`, `{"new":null}`, []string{"set:new", "delete:old"}},
@@ -30,6 +82,40 @@ func TestDiff(t *testing.T) {
 			}
 		}
 		checkDiff(t, tc.before, tc.after, changes)
+	}
+}
+
+func TestDiffMixedObjectStorage(t *testing.T) {
+	// Set promotes compact fields to a map. Compare both representations
+	// in both directions, including after a nested value changes.
+	for _, maps := range []int{0, 1, 2, 3} {
+		left := mustParse(t, `[{"a":{"n":1},"b":2}]`)
+		right := mustParse(t, `[0,{"b":2,"a":{"n":1}}]`)
+		if maps&1 != 0 {
+			if err := left.Set("[0].b", 2); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if maps&2 != 0 {
+			if err := right.Set("[1].b", 2); err != nil {
+				t.Fatal(err)
+			}
+		}
+		changes, err := left.Diff(right)
+		if err != nil || len(changes) != 1 || changes[0].Operation() != "insert" {
+			t.Fatalf("storage %d: %v, %v", maps, changes, err)
+		}
+		if err := right.Set("[1].a.n", 3); err != nil {
+			t.Fatal(err)
+		}
+		checkDiff(t, mustJSON(t, left), `[0,{"a":{"n":1},"b":2}]`, changes)
+		patch, err := left.CreatePatch(right)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := left.ApplyPatch(patch); err != nil || mustJSON(t, left) != mustJSON(t, right) {
+			t.Fatalf("storage %d: %s, %v", maps, patch, err)
+		}
 	}
 }
 

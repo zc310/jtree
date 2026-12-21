@@ -18,6 +18,8 @@ func TestCreatePatch(t *testing.T) {
 		{`[1,4,5]`, `[1,2,3,4,5]`, `[{"op":"add","path":"/1","value":2},{"op":"add","path":"/2","value":3}]`},
 		{`[0,1,2,3]`, `[0,3]`, `[{"op":"remove","path":"/2"},{"op":"remove","path":"/1"}]`},
 		{`[1]`, `[1,2,null]`, `[{"op":"add","path":"/-","value":2},{"op":"add","path":"/-","value":null}]`},
+		{`[1,1]`, `[1,1,1]`, `[{"op":"add","path":"/-","value":1}]`},
+		{`[1,1,1]`, `[1,1]`, `[{"op":"remove","path":"/2"}]`},
 		{`{"a":[{"b":1},2]}`, `{"a":[{"b":3},4,2]}`, `[{"op":"replace","path":"/a/0/b","value":3},{"op":"add","path":"/a/1","value":4}]`},
 	} {
 		patch, err := CreatePatch(tc.before, tc.after)
