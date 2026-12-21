@@ -1,6 +1,7 @@
 package jtree
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -54,6 +55,23 @@ func Decode(reader io.Reader) (*Value, error) {
 		return nil, fmt.Errorf("jtree: read JSON: %w", err)
 	}
 	return Parse(data.String())
+}
+
+// Decode reads reader to EOF and parses one complete document, like [Decode].
+// It reuses p's input buffer and tree storage. Clone the result before the
+// next parsing call. For incremental processing use DecodeArray or DecodeEach.
+func (p *Parser) Decode(reader io.Reader) (*Value, error) {
+	p.reset()
+	if reader == nil {
+		return nil, fmt.Errorf("jtree: nil reader")
+	}
+	buf := bytes.NewBuffer(p.input[:0])
+	_, err := io.Copy(buf, reader)
+	p.input = buf.Bytes()
+	if err != nil {
+		return nil, fmt.Errorf("jtree: read JSON: %w", err)
+	}
+	return (&jsonParser{data: readOnlyString(p.input), borrowed: true, reuse: p}).parse()
 }
 
 // MarshalTo appends compact JSON to dst without a trailing newline.

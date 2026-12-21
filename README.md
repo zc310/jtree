@@ -635,7 +635,11 @@ for _, data := range documents {
 }
 ```
 
-`p.Parse(text)`、`p.ParseBytes(data)`、`p.ParseXML(text)`、`p.ParseXMLBytes(data)`
+从文件或 HTTP 响应体读取单份 JSON 时，可用 `v, err := p.Decode(reader)`。
+它复用输入缓冲区，读取到 EOF 后校验整份文档，根值之后只允许空白。
+整份输入仍会保存在内存中；需要逐项处理时请使用 `p.DecodeArray` 或 `p.DecodeEach`。
+
+`p.Parse(text)`、`p.ParseBytes(data)`、`p.Decode(reader)`、`p.ParseXML(text)`、`p.ParseXMLBytes(data)`
 和 `p.DecodeXML(reader)` 共用节点缓存。下次调用任一方法时，上次的树和
 所有子节点都会失效，即使这次解析失败。需要保留的节点请提前调用 `Clone()`。
 `ParseBytes` 会复制输入，返回后即可修改 `data`。已有字符串时可用 `p.Parse` 省去这次复制。

@@ -8,6 +8,55 @@ import (
 	"testing/iotest"
 )
 
+func TestParserDecode(t *testing.T) {
+	var p Parser
+	const doc = `{"id":9007199254740993,"name":"你好","tags":[1,2]}`
+	v, err := p.Decode(iotest.OneByteReader(strings.NewReader(doc)))
+	if err != nil || mustJSON(t, v) != doc {
+		t.Fatalf("chunked decode: %v", err)
+	}
+	saved := v.Clone()
+	for _, r := range []io.Reader{nil, strings.NewReader(""), strings.NewReader("[1"),
+		strings.NewReader(doc + " null"), strings.NewReader(doc + "!")} {
+		if got, err := p.Decode(r); err == nil || got != nil {
+			t.Fatalf("invalid input: %v, %v", got, err)
+		}
+	}
+	failure := errors.New("read failed")
+	r := io.MultiReader(strings.NewReader(doc), iotest.ErrReader(failure))
+	if got, err := p.Decode(r); got != nil || !errors.Is(err, failure) {
+		t.Fatalf("read error: %v, %v", got, err)
+	}
+	v, err = p.Decode(strings.NewReader(` [true] `))
+	if err != nil || mustJSON(t, v) != `[true]` || mustJSON(t, saved) != doc {
+		t.Fatalf("reuse after failure: %v", err)
+	}
+}
+
+func BenchmarkDecodeReader(b *testing.B) {
+	doc := `[` + strings.Repeat(`{"id":123,"name":"sample"},`, 500) + `null]`
+	var p Parser
+	for _, tc := range []struct {
+		name   string
+		decode func(io.Reader) (*Value, error)
+	}{{"Decode", Decode}, {"Parser", p.Decode}} {
+		b.Run(tc.name, func(b *testing.B) {
+			r := strings.NewReader(doc)
+			if _, err := tc.decode(r); err != nil {
+				b.Fatal(err)
+			}
+			b.ReportAllocs()
+			b.ResetTimer()
+			for i := 0; i < b.N; i++ {
+				r.Reset(doc)
+				if _, err := tc.decode(r); err != nil {
+					b.Fatal(err)
+				}
+			}
+		})
+	}
+}
+
 func TestDecodeStream(t *testing.T) {
 	const items = `{"id":"one"},null,1e1000,["a,b"],true`
 	for _, tc := range []struct {
