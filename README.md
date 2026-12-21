@@ -232,6 +232,28 @@ value, found, err := last.Get(obj)
 固定路径可用 `MustCompilePath` 初始化；语法错误会触发 panic，外部输入请用
 `CompilePath`。`Path.Append` 会先转换全部参数，转换失败不会追加部分元素。
 
+## 遍历 JSON
+
+`(*Value).Walk` 按深度优先顺序访问根节点和所有子节点，先访问父节点。
+根路径是空字符串；对象字段按键名字典序访问，数组按下标递增访问。
+回调收到的路径可以保留，之后可用同一棵树的 `Get` 读取对应节点。
+
+```go
+err := obj.Walk(func(path string, node *jtree.Value) error {
+    if path == "metadata" {
+        return jtree.SkipChildren
+    }
+    if node.IsNull() {
+        fmt.Println(path)
+    }
+    return nil
+})
+```
+
+返回 `jtree.SkipChildren` 跳过当前节点的所有子节点，返回 `jtree.StopWalk`
+提前结束并让 `Walk` 返回 `nil`。其他错误原样返回。遍历期间请勿修改树或
+复用解析器。需要批量修改时，可以先收集路径，再在遍历结束后操作。
+
 ## 校验 JSON
 
 `jtree.Valid(text)` 和 `jtree.ValidBytes(data)` 判断输入是否恰好包含一个完整的

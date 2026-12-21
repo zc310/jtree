@@ -47,6 +47,28 @@ func ExampleSet() {
 	// Output: {"items":[{"id":1}]}
 }
 
+func ExampleValue_Walk() {
+	obj, err := jtree.Parse(`{"metadata":{"x":null},"items":[null,{"a.b":null}]}`)
+	if err != nil {
+		panic(err)
+	}
+	err = obj.Walk(func(path string, node *jtree.Value) error {
+		if path == "metadata" {
+			return jtree.SkipChildren
+		}
+		if node.IsNull() {
+			fmt.Println(path)
+		}
+		return nil
+	})
+	if err != nil {
+		panic(err)
+	}
+	// Output:
+	// items[0]
+	// items[1]["a.b"]
+}
+
 func ExampleCompilePath() {
 	last, err := jtree.CompilePath("items[-1]")
 	if err != nil {
