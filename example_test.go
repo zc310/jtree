@@ -47,6 +47,16 @@ func ExampleSet() {
 	// Output: {"items":[{"id":1}]}
 }
 
+func ExampleGetMany() {
+	data := []byte(`{"user":{"name":"Alice","tags":[1,2]}}`)
+	raw, err := jtree.GetMany(data, "user.name", "user.tags[-1]", "user.age")
+	if err != nil {
+		panic(err)
+	}
+	fmt.Println(string(raw[0]), string(raw[1]), raw[2] == nil)
+	// Output: "Alice" 2 true
+}
+
 func ExampleAppend() {
 	text, err := jtree.Append(`{}`, "items", "pen", "book")
 	if err != nil {

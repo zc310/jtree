@@ -72,6 +72,26 @@ b := jtree.GetBytes(data, "items", "0", "name")     // []byte("Tom")
 
 `Exists` 对 null 返回 true。`GetRaw` 返回原始 JSON 切片（包括 null），未找到时返回 nil。`GetBytes` 在无需解码时也共享输入内存；复用输入前请复制需要保留的字节。`GetString` 返回独立字符串。
 
+### 批量读取
+
+`GetMany(data, paths...)` 先校验完整 JSON，再按共享路径前缀读取多个值。
+它使用下文的路径语法，支持负数索引。只读少量字段且已知输入合法时，
+`GetRaw` 可以在命中后提前返回。
+
+```go
+data := []byte(`{"user":{"name":"Alice","tags":[1,2],"note":null}}`)
+raw, err := jtree.GetMany(data, "user.name", "user.tags[-1]", "user.note", "user.age")
+if err != nil {
+    return err
+}
+fmt.Println(string(raw[0]), string(raw[1]), string(raw[2]), raw[3] == nil)
+// "Alice" 2 null true
+```
+
+结果按路径顺序排列，每项都是输入的只读切片，包含原始 JSON（字符串保留引号）。
+需要复用输入时，请先复制要保留的结果。重复键取第一次出现的值；路径缺失或
+类型不匹配返回 `nil`。JSON 或路径语法错误时，整个调用返回 `nil` 和错误。
+
 ## XML 转 JSON
 
 `jtree.ParseXML(text)`、`jtree.ParseXMLBytes(data)` 和 `jtree.DecodeXML(reader)`
