@@ -55,6 +55,42 @@ func main() {
 `encoding/json` 能够编码的 Go 值，包括结构体、map、切片和标量。
 `Value` 的零值表示 JSON null。
 
+## XML 转 JSON
+
+`jtree.ParseXML(text)`、`jtree.ParseXMLBytes(data)` 和 `jtree.DecodeXML(reader)`
+直接生成 `*jtree.Value`。`DecodeXML` 逐个读取 XML 标记直到 EOF，结果树保存在内存中。
+字节切片在解析返回后即可修改。三个入口均可传入一个可选的 `jtree.XMLOptions`。
+
+```go
+v, err := jtree.ParseXML(`<user id="001">
+    <age>28</age>
+    <skill>Go</skill>
+    <skill>Java</skill>
+</user>`, jtree.XMLOptions{InferTypes: true})
+if err != nil {
+    log.Fatal(err)
+}
+fmt.Println(v.GetInt("user.age"), v.GetStr("user.skill[1]")) // 28 Java
+data, err := v.MarshalJSON()
+if err != nil {
+    log.Fatal(err)
+}
+fmt.Println(string(data)) // {"user":{"@id":"001","age":28,"skill":["Go","Java"]}}
+```
+
+- 默认保留根节点。`OmitRoot` 只返回根元素的值。属性名加 `@`，例如 `user.@id`。
+- 默认文本和属性都是字符串，空元素为 `""`。`TrimSpace` 去除元素文本两端的空白。
+  `InferTypes` 识别 JSON 数字以及 `true`、`false`，`001` 和 `null` 仍是字符串。
+- 同名子元素按出现顺序组成数组。只有一个 `<skill>Go</skill>` 时，默认得到 `"skill":"Go"`。
+  设置 `ForceArray: []string{"skill"}` 可得到 `"skill":["Go"]`，方便统一按数组读取。
+  该选项按子元素名匹配所有层级，不创建缺失字段。
+- 命名空间使用 `{URI}本地名`，例如 `["{urn:shop}item"]`，忽略命名空间声明。
+- 有属性或子元素时，直接文本和 CDATA 合并到 `#text`；有子元素时忽略纯空白缩进。
+  `<p>A<b>B</b>C</p>` 得到 `{"p":{"#text":"AC","b":"B"}}`。转换不保留文本与子元素
+  的交错顺序、注释和处理指令，无法据此完整还原 XML。
+- 使用标准库 `encoding/xml`，输入为 UTF-8，只接受一个根元素，最多嵌套 1024 层。
+  拒绝 DTD 等指令，不加载外部实体。
+
 ## 路径
 
 | 路径 | 含义 |
@@ -188,7 +224,8 @@ for _, data := range documents {
 }
 ```
 
-`p.Parse(text)` 和 `p.ParseBytes(data)` 共用缓存。下次调用任一方法时，上次的树和
+`p.Parse(text)`、`p.ParseBytes(data)`、`p.ParseXML(text)`、`p.ParseXMLBytes(data)`
+和 `p.DecodeXML(reader)` 共用节点缓存。下次调用任一方法时，上次的树和
 所有子节点都会失效，即使这次解析失败。需要保留的节点请提前调用 `Clone()`。
 `ParseBytes` 会复制输入，返回后即可修改 `data`。已有字符串时可用 `p.Parse` 省去这次复制。
 

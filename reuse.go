@@ -5,9 +5,9 @@ import (
 	"unsafe"
 )
 
-// Parser reuses storage across JSON documents. Its zero value is ready to use.
-// A returned tree and all its nodes are valid only until the next Parse or
-// ParseBytes call, even if that call fails. Clone nodes before keeping them.
+// Parser reuses storage across JSON and XML documents. Its zero value is ready to use.
+// A returned tree and all its nodes are valid only until the next parsing
+// call, even if that call fails. Clone nodes before keeping them.
 // Do not copy a Parser after first use or use it concurrently.
 type Parser struct {
 	input      []byte // reused backing storage for ParseBytes
@@ -69,6 +69,11 @@ func (p *Parser) ParseBytes(data []byte) (*Value, error) {
 }
 
 func (p *Parser) parse(text string, borrowed bool) (*Value, error) {
+	p.reset()
+	return (&jsonParser{data: text, borrowed: borrowed, reuse: p}).parse()
+}
+
+func (p *Parser) reset() {
 	p.values.reset()
 	p.fields.reset()
 	p.headers.reset()
@@ -81,7 +86,6 @@ func (p *Parser) parse(text string, borrowed bool) (*Value, error) {
 		}
 	}
 	p.usedArrays = 0
-	return (&jsonParser{data: text, borrowed: borrowed, reuse: p}).parse()
 }
 
 // Separate blocks keep published node and field pointers stable as we grow.
