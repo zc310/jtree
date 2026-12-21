@@ -8,6 +8,18 @@
 go test -run='^$' -bench='^BenchmarkJSON$' -benchmem -benchtime=300ms -count=3 -cpu=1
 ```
 
+## 常见字符串转义
+
+Go 1.28rc1，Linux amd64，单线程，两次测量。预热后用 `Parser.Parse` 解析
+包含 500 个带换行、引号、反斜杠和制表符转义的字符串及一个 `null` 的数组。
+直接解码常见转义后，耗时从 156.7–160.0 µs 降至 45.5–46.1 µs，
+每次解析从约 40 KB、1500 次分配降至 12 KB、500 次分配。
+含 `\uXXXX` 或无效 UTF-8 的字符串仍交给 `encoding/json` 处理。
+
+```sh
+go test -run '^$' -bench '^BenchmarkSimpleEscapes$' -cpu=1 -benchtime=300ms -count=2
+```
+
 ## 复用 Reader 输入缓冲区
 
 Go 1.28rc1，Linux amd64，单线程。`BenchmarkDecodeReader` 在预热后重复读取

@@ -3,6 +3,7 @@ package jtree
 import (
 	"encoding/json"
 	"fmt"
+	"strings"
 	"unicode/utf8"
 )
 
@@ -435,37 +436,59 @@ func (p *jsonParser) plainStringEnd() int {
 	return i
 }
 
+var simpleEscape = [256]byte{
+	'"': '"', '\\': '\\', '/': '/', 'b': '\b', 'f': '\f', 'n': '\n', 'r': '\r', 't': '\t',
+}
+
+// Each verified two-byte escape shrinks by one byte.
+func decodeSimpleEscapes(text string, count int) string {
+	var out strings.Builder
+	out.Grow(len(text) - count)
+	for ; count > 0; count-- {
+		i := strings.IndexByte(text, '\\')
+		out.WriteString(text[:i])
+		out.WriteByte(simpleEscape[text[i+1]])
+		text = text[i+2:]
+	}
+	out.WriteString(text)
+	return out.String()
+}
+
 func (p *jsonParser) parseComplexString(first int) (string, error) {
 	start := p.pos
 	p.pos++ // opening quote
 	contentStart := p.pos
-	escaped := false
+	escapes := 0
+	fallback := false
 	var high byte
 	for i := first; i < len(p.data); i++ {
 		c := p.data[i]
 		switch {
 		case c == '"':
 			p.pos = i + 1
-			if !escaped {
-				text := p.data[contentStart:i]
-				if high < utf8.RuneSelf || utf8.ValidString(text) {
-					return text, nil
+			raw := p.data[contentStart:i]
+			if !fallback && (high < utf8.RuneSelf || utf8.ValidString(raw)) {
+				if escapes == 0 {
+					return raw, nil
 				}
+				return decodeSimpleEscapes(raw, escapes), nil
 			}
-			// Let encoding/json handle escapes, surrogate pairs and invalid
-			// UTF-8 replacement, keeping its exact string semantics.
+			// Delegate Unicode escapes, malformed escapes and invalid UTF-8.
 			var text string
 			if err := json.Unmarshal([]byte(p.data[start:p.pos]), &text); err != nil {
 				return "", fmt.Errorf("jtree: decode JSON at byte %d: %w", start, err)
 			}
 			return text, nil
 		case c == '\\':
-			escaped = true
 			if i+1 >= len(p.data) {
 				p.pos = i
 				return "", p.errorf("unexpected end of JSON input in string escape")
 			}
 			i++
+			escapes++
+			if simpleEscape[p.data[i]] == 0 {
+				fallback = true
+			}
 		case c < 0x20:
 			p.pos = i
 			return "", p.errorf("invalid control character in string")

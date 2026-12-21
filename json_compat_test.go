@@ -385,6 +385,41 @@ func TestParseStringEscapes(t *testing.T) {
 	}
 }
 
+func BenchmarkSimpleEscapes(b *testing.B) {
+	doc := `[` + strings.Repeat(`"line\n\"quoted\"\\path\tend",`, 500) + `null]`
+	var p Parser
+	if _, err := p.Parse(doc); err != nil {
+		b.Fatal(err)
+	}
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		if _, err := p.Parse(doc); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
+
+func FuzzStringEscapes(f *testing.F) {
+	for _, s := range []string{`\"\\\/\b\f\n\r\t`, `中\n文`, `\uD83D\uDE00\t`, `\x40`, "\xff\\n", "\\\xff"} {
+		f.Add(s)
+	}
+	f.Fuzz(func(t *testing.T, s string) {
+		doc := `"` + s + `"`
+		var want string
+		err := json.Unmarshal([]byte(doc), &want)
+		v, gotErr := Parse(doc)
+		if (err == nil) != (gotErr == nil) {
+			t.Fatalf("%q: standard=%v parse=%v", doc, err, gotErr)
+		}
+		if err == nil {
+			if got, e := v.String(); e != nil || got != want {
+				t.Fatalf("%q: got %q, %v; want %q", doc, got, e, want)
+			}
+		}
+	})
+}
+
 func FuzzParseStandardCompatibility(f *testing.F) {
 	for _, seed := range [][]byte{
 		[]byte(`{"x":[1,2.0,1e2,null,true,"test"]}`), []byte(`{} []`),
