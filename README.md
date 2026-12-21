@@ -406,6 +406,32 @@ text, err := jtree.Edit(before, changes...)
 修改列表使用本库的路径语法，不能直接作为 RFC 6902 JSON Patch 发送。
 应用时应使用生成差异时的源文档；`Edit` 不检查旧值是否匹配。
 
+## JSON Patch（RFC 6902）
+
+`ApplyPatch` 和 `ApplyPatchBytes` 接收目标文档和 JSON 操作数组，适用于
+`application/json-patch+json`。路径使用 JSON Pointer，操作依次执行。
+
+```go
+result, err := jtree.ApplyPatch(`{"version":1,"tags":["go"]}`, `[
+    {"op":"test","path":"/version","value":1},
+    {"op":"add","path":"/tags/-","value":"json"},
+    {"op":"replace","path":"/version","value":2}
+]`)
+// {"tags":["go","json"],"version":2}
+```
+
+- `add` 写入对象字段或插入数组元素，`/-` 可向数组末尾追加。父节点必须存在。
+- `remove` 和 `replace` 要求目标存在。空路径可替换根值；本库不支持删除整个文档。
+- `move` 从 `from` 移除原值，再按移除后的下标插入；`copy` 创建独立副本。
+  单次调用中 `copy` 累计复制的紧凑 JSON 上限为 16 MiB，超过时返回 `ErrPatchLimit`。
+- `test` 按 JSON 值比较，忽略对象字段顺序，数字按数值精确比较，`1` 和 `1.0`
+  相等。值不相等或路径不存在时返回 `ErrPatchTest`。
+
+操作失败时错误包含从 1 开始的序号，可用 `errors.Is` 检查错误类型。
+字符串和字节版本分别返回 `""` 或 `nil`。`obj.ApplyPatch(patch)` 接收 JSON
+字符串，先在副本上执行，全部成功后替换原树；成功后请重新获取子节点引用。
+需要将字段设为 `null` 时，可用 `add` 或 `replace` 显式写入 `null`。
+
 ## 合并
 
 `Merge(value)` 将传入值合并到当前 `Value`。双方都是对象时，按字段递归合并；

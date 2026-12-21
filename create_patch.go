@@ -115,6 +115,10 @@ func objectPatch(path []byte, left, right *Value) (*Value, error) {
 
 // Arrays are atomic in merge patches, including any nested object members.
 func equalJSON(a, b *Value) bool {
+	return compareJSON(a, b, false)
+}
+
+func compareJSON(a, b *Value, numeric bool) bool {
 	if a == b {
 		return true
 	}
@@ -128,7 +132,7 @@ func equalJSON(a, b *Value) bool {
 			return false
 		}
 		for i, child := range x {
-			if !equalJSON(child, y[i]) {
+			if !compareJSON(child, y[i], numeric) {
 				return false
 			}
 		}
@@ -141,11 +145,14 @@ func equalJSON(a, b *Value) bool {
 		for _, key := range keys {
 			x, _ := a.lookup(key)
 			y, ok := b.lookup(key)
-			if !ok || !equalJSON(x, y) {
+			if !ok || !compareJSON(x, y, numeric) {
 				return false
 			}
 		}
 	default:
+		if numeric && a.kind == KindNumber {
+			return equalNumbers(a.text, b.text)
+		}
 		return a.text == b.text && a.boolean == b.boolean
 	}
 	return true

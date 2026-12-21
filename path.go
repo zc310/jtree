@@ -136,6 +136,12 @@ func (p Path) insertAt(v *Value, position pathPart, values []any) error {
 			return fmt.Errorf("%w: index %d, length %d", ErrIndexOutOfRange, position.index, len(data))
 		}
 	}
+	arr.insertItems(index, items)
+	return nil
+}
+
+func (arr *Value) insertItems(index int, items []*Value) {
+	data := arr.data.([]*Value)
 	if len(items) > 0 {
 		expanded := append(data, items...)
 		if index < len(data) {
@@ -144,7 +150,6 @@ func (p Path) insertAt(v *Value, position pathPart, values []any) error {
 		}
 		arr.data = expanded
 	}
-	return nil
 }
 
 func pathIndex(index, length int) int {
