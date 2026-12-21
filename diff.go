@@ -7,16 +7,24 @@ import "fmt"
 // spelling is significant. Arrays are compared by index, so the resulting
 // changes need not be minimal. This is a jtree change list, not JSON Patch.
 func Diff(before, after string) ([]Change, error) {
-	left, err := Parse(before)
+	left, right, err := parseDiffInputs(before, after)
 	if err != nil {
-		return nil, fmt.Errorf("jtree: diff source: %w", err)
-	}
-	right, err := Parse(after)
-	if err != nil {
-		return nil, fmt.Errorf("jtree: diff target: %w", err)
+		return nil, err
 	}
 	// Parsed trees are acyclic and private to this call.
 	return diffTrees(left, right, false), nil
+}
+
+func parseDiffInputs(before, after string) (*Value, *Value, error) {
+	left, err := Parse(before)
+	if err != nil {
+		return nil, nil, fmt.Errorf("jtree: diff source: %w", err)
+	}
+	right, err := Parse(after)
+	if err != nil {
+		return nil, nil, fmt.Errorf("jtree: diff target: %w", err)
+	}
+	return left, right, nil
 }
 
 // DiffBytes is like [Diff]. The caller may reuse both inputs after it returns.
@@ -27,17 +35,21 @@ func DiffBytes(before, after []byte) ([]Change, error) {
 // Diff compares v with target using [Diff] rules. The changes are independent
 // of both trees, including trees borrowed from a reusable [Parser].
 func (v *Value) Diff(target *Value) ([]Change, error) {
-	if v == nil || target == nil {
-		return nil, ErrNilValue
-	}
-	visited := make(map[*Value]bool)
-	if err := validateAcyclic(v, visited); err != nil {
-		return nil, err
-	}
-	if err := validateAcyclic(target, visited); err != nil {
+	if err := validateDiffInputs(v, target); err != nil {
 		return nil, err
 	}
 	return diffTrees(v, target, true), nil
+}
+
+func validateDiffInputs(v, target *Value) error {
+	if v == nil || target == nil {
+		return ErrNilValue
+	}
+	visited := make(map[*Value]bool)
+	if err := validateAcyclic(v, visited); err != nil {
+		return err
+	}
+	return validateAcyclic(target, visited)
 }
 
 type differ struct {

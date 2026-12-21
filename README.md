@@ -423,6 +423,31 @@ text, err := jtree.MergePatch(
 请使用 `json.RawMessage`；普通 Go 字符串会作为字符串替换当前节点。
 需要将字段值设为 `null` 并保留字段时，使用 `Merge` 或 `Set`。
 
+### 生成 Merge Patch
+
+`CreateMergePatch(before, after)` 生成可用于 HTTP PATCH 的 JSON 文档，
+媒体类型为 `application/merge-patch+json`。字节版本是 `CreateMergePatchBytes`，
+已有树时使用 `before.CreateMergePatch(after)`，得到独立的 `*Value` 补丁。
+
+```go
+before := `{"name":"Alice","email":"a@example.com"}`
+after := `{"name":"Bob"}`
+patch, err := jtree.CreateMergePatch(before, after)
+if err != nil {
+    return err
+}
+// patch: {"email":null,"name":"Bob"}
+result, err := jtree.MergePatch(before, patch)
+```
+
+相同对象的补丁为 `{}`。数组或标量作为根值时，即使未变化也返回目标值本身，
+因为对它们应用 `{}` 会把根值改为空对象。数组内的 `null` 会随整个数组保留。
+
+RFC 7396 用 `null` 表示删除字段，无法新增值为 `null` 的对象字段，也无法将已有
+非空字段改为 `null`。此时错误包含字段路径，可用 `errors.Is(err, jtree.ErrUnrepresentablePatch)`
+判断。原来就为 `null` 的字段可以保持不变。需要在本库中表达任意字段变化时，
+可使用 `Diff` 和 `Edit`。
+
 ## 数字和类型
 
 JSON 数字以 `json.Number` 保存，解析时不会先转成 `float64`。`Number()`
