@@ -368,6 +368,10 @@ func (v *Value) Append(value any) error {
 	if err != nil {
 		return err
 	}
+	// A custom marshaler may have replaced the receiver during New.
+	if err := v.require(KindArray); err != nil {
+		return err
+	}
 	v.data = append(v.data.([]*Value), item)
 	return nil
 }

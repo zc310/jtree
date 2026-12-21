@@ -178,6 +178,14 @@ func (m mutatingMarshaler) MarshalJSON() ([]byte, error) {
 	return []byte("1"), nil
 }
 
+func TestAppendValidatesAfterCustomMarshaler(t *testing.T) {
+	root := NewArray()
+	err := root.Append(mutatingMarshaler{root: root})
+	if !errors.Is(err, ErrTypeMismatch) || !root.IsNull() {
+		t.Fatalf("Append after marshaler changed root: kind=%v err=%v", root.Kind(), err)
+	}
+}
+
 func TestSetValidatesAfterCustomMarshaler(t *testing.T) {
 	root := NewObject()
 	err := root.Set("field", mutatingMarshaler{root: root})
