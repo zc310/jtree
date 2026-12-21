@@ -7,8 +7,7 @@ import (
 )
 
 // appendJSONValue writes the tree directly to avoid first copying it to a
-// second tree of interface{} values. Strings that need escaping are delegated
-// to encoding/json, keeping its Unicode and HTML-escaping behavior.
+// second tree of interface{} values.
 func appendJSONValue(dst []byte, value *Value, active map[*Value]bool, depth int) ([]byte, error) {
 	if value == nil || value.kind == KindNull {
 		return append(dst, "null"...), nil
@@ -98,8 +97,33 @@ var safeASCII = func() [256]bool {
 	return safe
 }()
 
+// Match the active encoding/json version, including short control escapes
+// and its representation of invalid UTF-8. Share these bytes with chargeString.
+func encodedByte(c byte) string {
+	b, _ := json.Marshal(string([]byte{c}))
+	return string(b[1 : len(b)-1])
+}
+
+var invalidUTF8Escape = encodedByte(0xff)
+
+var asciiEscape = func() [utf8.RuneSelf]string {
+	var table [utf8.RuneSelf]string
+	for i := range table {
+		if !safeASCII[i] {
+			table[i] = encodedByte(byte(i))
+		}
+	}
+	return table
+}()
+
 func appendJSONString(dst []byte, text string) []byte {
-	for i := 0; i < len(text); i++ {
+	i := 0
+	for ; i <= len(text)-4; i += 4 {
+		if !safeASCII[text[i]] || !safeASCII[text[i+1]] || !safeASCII[text[i+2]] || !safeASCII[text[i+3]] {
+			break
+		}
+	}
+	for ; i < len(text); i++ {
 		c := text[i]
 		if !safeASCII[c] {
 			if c >= utf8.RuneSelf {
@@ -109,11 +133,46 @@ func appendJSONString(dst []byte, text string) []byte {
 					continue
 				}
 			}
-			encoded, _ := json.Marshal(text) // A string cannot fail to marshal.
-			return append(dst, encoded...)
+			return appendEscapedString(dst, text, i)
 		}
 	}
 	dst = append(dst, '"')
 	dst = append(dst, text...)
+	return append(dst, '"')
+}
+
+func appendEscapedString(dst []byte, text string, first int) []byte {
+	dst = append(dst, '"')
+	start := 0
+	for i := first; i < len(text); i++ {
+		c := text[i]
+		if safeASCII[c] {
+			continue
+		}
+		var escape string
+		width := 1
+		if c < utf8.RuneSelf {
+			escape = asciiEscape[c]
+		} else {
+			var r rune
+			r, width = utf8.DecodeRuneInString(text[i:])
+			switch {
+			case width == 1:
+				escape = invalidUTF8Escape
+			case r == '\u2028':
+				escape = `\u2028`
+			case r == '\u2029':
+				escape = `\u2029`
+			default:
+				i += width - 1
+				continue
+			}
+		}
+		dst = append(dst, text[start:i]...)
+		dst = append(dst, escape...)
+		i += width - 1
+		start = i + 1
+	}
+	dst = append(dst, text[start:]...)
 	return append(dst, '"')
 }

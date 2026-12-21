@@ -1,9 +1,6 @@
 package jtree
 
-import (
-	"encoding/json"
-	"unicode/utf8"
-)
+import "unicode/utf8"
 
 // chargeCopy subtracts the compact JSON size from the remaining budget.
 // Patch input trees are acyclic. Stop as soon as the limit is exceeded;
@@ -71,19 +68,6 @@ func chargeMember(key string, child *Value, remaining int) int {
 	return chargeCopy(child, remaining-1) // colon
 }
 
-// Go versions differ in whether these characters use short escapes or
-// Unicode escapes. Measure only a single byte, never the source string.
-func escapeOverhead(c byte) int {
-	encoded, _ := json.Marshal(string([]byte{c}))
-	return len(encoded) - 3 // exclude the quotes and the original byte
-}
-
-var (
-	backspaceExtra = escapeOverhead('\b')
-	formFeedExtra  = escapeOverhead('\f')
-	invalidExtra   = escapeOverhead(0xff)
-)
-
 // Match appendJSONString, including encoding/json's HTML escaping.
 func chargeString(text string, remaining int) int {
 	if remaining < 2 || len(text) > remaining-2 {
@@ -95,25 +79,16 @@ func chargeString(text string, remaining int) int {
 		if safeASCII[c] {
 			continue
 		}
-		switch c {
-		case '"', '\\', '\n', '\r', '\t':
-			remaining--
-		case '\b':
-			remaining -= backspaceExtra
-		case '\f':
-			remaining -= formFeedExtra
-		default:
-			if c < utf8.RuneSelf {
-				remaining -= 5 // one byte becomes \u00xx
-			} else {
-				r, width := utf8.DecodeRuneInString(text[i:])
-				if width == 1 {
-					remaining -= invalidExtra
-				} else if r == '\u2028' || r == '\u2029' {
-					remaining -= 6 - width
-				}
-				i += width - 1
+		if c < utf8.RuneSelf {
+			remaining -= len(asciiEscape[c]) - 1
+		} else {
+			r, width := utf8.DecodeRuneInString(text[i:])
+			if width == 1 {
+				remaining -= len(invalidUTF8Escape) - 1
+			} else if r == '\u2028' || r == '\u2029' {
+				remaining -= 6 - width
 			}
+			i += width - 1
 		}
 		if remaining < 0 {
 			return -1

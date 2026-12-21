@@ -8,6 +8,21 @@
 go test -run='^$' -bench='^BenchmarkJSON$' -benchmem -benchtime=300ms -count=3 -cpu=1
 ```
 
+## 字符串序列化
+
+Go 1.28rc1，Linux amd64，单线程，单次测量。`MarshalTo` 复用足够大的输出缓冲区，
+输入为 500 个相同字符串和一个 `null` 组成的数组，计时不含解析。
+
+```sh
+go test -run '^$' -bench '^BenchmarkMarshalStrings$' -cpu=1 -benchtime=300ms
+```
+
+| 样本 | 优化前 | 直接写入后 | 分配次数（前 → 后） |
+| --- | ---: | ---: | ---: |
+| 普通 ASCII | 6.19 µs | 5.05 µs | 0 → 0 |
+| 换行、引号、反斜杠、制表符 | 74.69 µs | 18.34 µs | 1000 → 0 |
+| HTML、中文、表情和 U+2028 | 89.80 µs | 27.95 µs | 1000 → 0 |
+
 ## 常见字符串转义
 
 Go 1.28rc1，Linux amd64，单线程，两次测量。预热后用 `Parser.Parse` 解析

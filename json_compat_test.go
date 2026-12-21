@@ -433,6 +433,48 @@ func FuzzParseStandardCompatibility(f *testing.F) {
 	})
 }
 
+func BenchmarkMarshalStrings(b *testing.B) {
+	for _, tc := range []struct{ name, raw string }{
+		{"Plain", `"line of plain text"`},
+		{"Escaped", `"line\n\"quoted\"\\path\tend"`},
+		{"HTML", `"<div>中文 & 😀</div>\u2028"`},
+	} {
+		b.Run(tc.name, func(b *testing.B) {
+			v, err := Parse(`[` + strings.Repeat(tc.raw+",", 500) + `null]`)
+			if err != nil {
+				b.Fatal(err)
+			}
+			buf, err := v.MarshalTo(nil)
+			if err != nil {
+				b.Fatal(err)
+			}
+			b.ReportAllocs()
+			b.ResetTimer()
+			for i := 0; i < b.N; i++ {
+				buf, err = v.MarshalTo(buf[:0])
+				if err != nil {
+					b.Fatal(err)
+				}
+			}
+		})
+	}
+}
+
+func FuzzAppendJSONString(f *testing.F) {
+	f.Add("\x00\b\f\n\r\t\"\\<>&\u2028\u2029中文😀")
+	f.Add("\xff\xfe\uFFFD")
+	f.Fuzz(func(t *testing.T, text string) {
+		want, err := json.Marshal(text)
+		got := appendJSONString([]byte("prefix"), text)
+		if err != nil || string(got) != "prefix"+string(want) {
+			t.Fatalf("%q: got %q, want prefix + %q, %v", text, got, want, err)
+		}
+		if chargeString(text, len(want)) != 0 {
+			t.Fatalf("incorrect copy size for %q", text)
+		}
+	})
+}
+
 func FuzzMarshalStandardCompatibility(f *testing.F) {
 	for _, seed := range [][]byte{
 		[]byte(`{"x":"<>&\\\n","中文":[1,1.20,null]}`),
