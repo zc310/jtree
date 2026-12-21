@@ -245,6 +245,18 @@ func ExampleDeleteBytes() {
 	// Output: [1,3]
 }
 
+func ExampleMergePatch() {
+	text, err := jtree.MergePatch(
+		`{"user":{"name":"Alice","email":"a@example.com"},"tags":["old"]}`,
+		`{"user":{"email":null},"tags":["new"]}`,
+	)
+	if err != nil {
+		panic(err)
+	}
+	fmt.Println(text)
+	// Output: {"tags":["new"],"user":{"name":"Alice"}}
+}
+
 func ExampleValue_Merge() {
 	obj, err := jtree.Parse(`{"user":{"name":"Alice","age":18},"tags":["old"]}`)
 	if err != nil {

@@ -405,6 +405,24 @@ if err := base.Merge(map[string]any{
 自定义 `MarshalJSON` 的副作用由其自身负责。对来自 `Get`、`Lookup` 或 `At`
 的节点调用 `Merge` 也会更新原树。
 
+### JSON Merge Patch（RFC 7396）
+
+`MergePatch` 和 `MergePatchBytes` 接收完整的目标 JSON 和补丁 JSON，返回紧凑
+JSON。补丁对象中的 `null` 删除对应字段，缺失字段直接忽略。键名按字面量匹配，
+对象递归处理，数组整体替换。根补丁为 `null` 时，整个结果为 `null`。
+
+```go
+text, err := jtree.MergePatch(
+    `{"name":"Alice","email":"a@example.com","tags":["old"]}`,
+    `{"email":null,"tags":["new"]}`,
+)
+// {"name":"Alice","tags":["new"]}
+```
+
+已有树时，`obj.MergePatch(value)` 接收 Go 值。要传入编码好的 JSON 补丁，
+请使用 `json.RawMessage`；普通 Go 字符串会作为字符串替换当前节点。
+需要将字段值设为 `null` 并保留字段时，使用 `Merge` 或 `Set`。
+
 ## 数字和类型
 
 JSON 数字以 `json.Number` 保存，解析时不会先转成 `float64`。`Number()`

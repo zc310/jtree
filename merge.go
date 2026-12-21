@@ -1,5 +1,42 @@
 package jtree
 
+import "fmt"
+
+type mergeMode uint8
+
+const (
+	mergeValues mergeMode = iota
+	mergePatch
+)
+
+// MergePatch applies an RFC 7396 JSON Merge Patch to text. Both arguments
+// must be complete JSON documents. It returns compact JSON or "" on error.
+func MergePatch(text, patch string) (string, error) {
+	out, err := applyMergePatch(text, patch)
+	return string(out), err
+}
+
+// MergePatchBytes is like [MergePatch] but returns an independent slice
+// or nil on error. Neither input is modified.
+func MergePatchBytes(data, patch []byte) ([]byte, error) {
+	return applyMergePatch(string(data), string(patch))
+}
+
+func applyMergePatch(text, patch string) ([]byte, error) {
+	dst, err := Parse(text)
+	if err != nil {
+		return nil, fmt.Errorf("jtree: merge target: %w", err)
+	}
+	source, err := Parse(patch)
+	if err != nil {
+		return nil, fmt.Errorf("jtree: merge patch: %w", err)
+	}
+	// Both trees are private and acyclic, so replacement nodes can move
+	// directly into the result.
+	mergePatch.apply(dst, source)
+	return dst.MarshalTo(nil)
+}
+
 // Merge combines value with v. Objects are merged recursively; all other
 // values, including arrays and null, replace the corresponding destination.
 // The supplied value is copied, so subsequent changes to it do not affect v.
@@ -7,6 +44,18 @@ package jtree
 // A conversion error or a cycle in value leaves v unchanged. As with Set,
 // side effects of a custom json.Marshaler are the caller's responsibility.
 func (v *Value) Merge(value any) error {
+	return v.merge(value, mergeValues)
+}
+
+// MergePatch applies an RFC 7396 patch converted from a Go value as by [New].
+// Null object members remove fields. A non-object patch, including null,
+// replaces the entire value. Use json.RawMessage for encoded JSON.
+// Conversion errors and cycles in the patch leave v unchanged.
+func (v *Value) MergePatch(value any) error {
+	return v.merge(value, mergePatch)
+}
+
+func (v *Value) merge(value any, mode mergeMode) error {
 	if v == nil {
 		return ErrNilValue
 	}
@@ -17,11 +66,7 @@ func (v *Value) Merge(value any) error {
 	if err := validateAcyclic(source, make(map[*Value]bool)); err != nil {
 		return err
 	}
-	if v.kind != KindObject || source.kind != KindObject {
-		*v = *source
-		return nil
-	}
-	mergeObjects(v, source)
+	mode.apply(v, source)
 	return nil
 }
 
@@ -61,23 +106,45 @@ func validateAcyclic(v *Value, visited map[*Value]bool) error {
 	return nil
 }
 
-func mergeObjects(dst, source *Value) {
+func (mode mergeMode) apply(dst, source *Value) {
+	if source.kind != KindObject || dst.kind != KindObject && mode == mergeValues {
+		*dst = *source
+		return
+	}
+	if dst.kind != KindObject {
+		*dst = *NewObject()
+	}
 	if f, ok := source.data.(*fields); ok {
 		for _, entry := range *f {
-			mergeObjectField(dst, entry.key, entry.value)
+			mode.field(dst, entry.key, entry.value)
 		}
 		return
 	}
 	for key, child := range source.data.(map[string]*Value) {
-		mergeObjectField(dst, key, child)
+		mode.field(dst, key, child)
 	}
 }
 
-func mergeObjectField(dst *Value, key string, source *Value) {
+func (mode mergeMode) field(dst *Value, key string, source *Value) {
 	current, found := dst.lookup(key)
-	if found && current != nil && source != nil && current.kind == KindObject && source.kind == KindObject {
-		mergeObjects(current, source)
+	if mode == mergePatch && (source == nil || source.kind == KindNull) {
+		if found {
+			delete(dst.mutableObject(), key)
+		}
 		return
+	}
+	if source != nil && source.kind == KindObject {
+		if found && current != nil && current.kind == KindObject {
+			mode.apply(current, source)
+			return
+		}
+		if mode == mergePatch {
+			// A newly created object must also process nested deletions.
+			child := NewObject()
+			mode.apply(child, source)
+			dst.mutableObject()[key] = child
+			return
+		}
 	}
 	dst.mutableObject()[key] = source
 }
