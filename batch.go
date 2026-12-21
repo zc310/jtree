@@ -12,12 +12,13 @@ var errInvalidChange = errors.New("jtree: invalid change")
 type Change struct {
 	op     editOp
 	path   string
+	newKey string
 	values []any
 }
 
 // WithSet assigns value at path using [Value.Set] rules.
 func WithSet(path string, value any) Change {
-	return Change{editSet, path, []any{value}}
+	return Change{op: editSet, path: path, values: []any{value}}
 }
 
 // WithDelete removes path if present.
@@ -27,12 +28,12 @@ func WithDelete(path string) Change {
 
 // WithAppend appends values to the array at path using [Append] rules.
 func WithAppend(path string, values ...any) Change {
-	return Change{editAppend, path, append([]any(nil), values...)}
+	return Change{op: editAppend, path: path, values: append([]any(nil), values...)}
 }
 
 // WithInsert inserts values before the array index selected by path.
 func WithInsert(path string, values ...any) Change {
-	return Change{editInsert, path, append([]any(nil), values...)}
+	return Change{op: editInsert, path: path, values: append([]any(nil), values...)}
 }
 
 // Edit parses text once, applies changes in order, and returns compact JSON.
@@ -56,7 +57,7 @@ func editBatch(text string, changes []Change) ([]byte, error) {
 		var inline [8]pathPart
 		parts, err := parsePath(change.path, inline[:0])
 		if err == nil {
-			err = applyEdit(v, Path{parts: parts}, change.op, change.values)
+			err = applyEdit(v, Path{parts: parts}, change.op, change.newKey, change.values)
 		}
 		if err != nil {
 			return nil, fmt.Errorf("jtree: change %d at %q: %w", i+1, change.path, err)

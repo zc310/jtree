@@ -136,6 +136,15 @@ func ExampleEdit() {
 	// Output: {"items":[1,2,4]}
 }
 
+func ExampleRename() {
+	text, err := jtree.Rename(`{"users":[{"id":1}]}`, "users[-1].id", "user_id")
+	if err != nil {
+		panic(err)
+	}
+	fmt.Println(text)
+	// Output: {"users":[{"user_id":1}]}
+}
+
 func ExampleInsert() {
 	text, err := jtree.Insert(`{"items":[1,4]}`, "items[-1]", 2, 3)
 	if err != nil {

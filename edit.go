@@ -40,6 +40,7 @@ const (
 	editDelete
 	editAppend
 	editInsert
+	editRename
 )
 
 // Insert inserts values before the array index at the end of path and
@@ -68,6 +69,10 @@ func AppendBytes(data []byte, path string, values ...any) ([]byte, error) {
 }
 
 func editJSON(text, path string, op editOp, values ...any) ([]byte, error) {
+	return editDocument(text, path, op, "", values)
+}
+
+func editDocument(text, path string, op editOp, newKey string, values []any) ([]byte, error) {
 	var inline [8]pathPart
 	parts, err := parsePath(path, inline[:0])
 	if err != nil {
@@ -82,11 +87,17 @@ func editJSON(text, path string, op editOp, values ...any) ([]byte, error) {
 	if op == editAppend {
 		parts = append(parts, pathPart{isIndex: true, appendAtEnd: true})
 	}
-	s := editScanner{jsonParser: jsonParser{data: text}, remove: op == editDelete}
+	s := editScanner{jsonParser: jsonParser{data: text}, op: op}
+	if op == editRename {
+		s.key = newKey
+		if err := compiled.checkRename(s.key); err != nil {
+			return nil, err
+		}
+	}
 	if len(parts) == 0 && op == editSet {
 		s.end = len(text)
 	}
-	if !(s.remove && len(parts) == 0) && s.scan(parts, 0) && s.nextToken() == 0 && s.pos == len(text) {
+	if !(op == editDelete && len(parts) == 0) && s.scan(parts, 0) && s.nextToken() == 0 && s.pos == len(text) {
 		// Inserting before an existing element keeps its original bytes.
 		// At the array end the scanner already selected an empty span.
 		before := op == editInsert && s.start < s.end
@@ -101,14 +112,17 @@ func editJSON(text, path string, op editOp, values ...any) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := applyEdit(v, compiled, op, values); err != nil {
+	if err := applyEdit(v, compiled, op, newKey, values); err != nil {
 		return nil, err
 	}
 	return v.MarshalTo(nil)
 }
 
-func applyEdit(v *Value, path Path, op editOp, values []any) error {
+func applyEdit(v *Value, path Path, op editOp, newKey string, values []any) error {
 	switch op {
+	case editRename:
+		_, err := path.Rename(v, newKey)
+		return err
 	case editInsert:
 		return path.Insert(v, values...)
 	case editAppend:
@@ -140,11 +154,12 @@ func DeleteBytes(data []byte, path string) ([]byte, error) {
 
 type editScanner struct {
 	jsonParser
-	rescanned             int
-	start, end            int
-	remove, spaced, comma bool
-	addKey                bool
-	key                   string
+	rescanned     int
+	start, end    int
+	op            editOp
+	spaced, comma bool
+	addKey        bool
+	key           string
 }
 
 func (s *editScanner) nextToken() byte {
@@ -232,6 +247,14 @@ func (s *editScanner) container(parts []pathPart, depth int, object bool) bool {
 				return false
 			}
 			match = len(parts) > 0 && parts[0].key == key
+			if s.op == editRename && len(parts) == 1 {
+				if match {
+					s.start, s.end = member, s.pos
+				} else if key == s.key {
+					// Resolve conflicts and missing sources using tree rules.
+					return false
+				}
+			}
 			if s.nextToken() != ':' {
 				return false
 			}
@@ -250,9 +273,9 @@ func (s *editScanner) container(parts []pathPart, depth int, object bool) bool {
 		if !s.scan(child, depth) {
 			return false
 		}
-		if match && len(child) == 0 {
+		if match && len(child) == 0 && s.op != editRename {
 			s.start, s.end = start, s.pos
-			if s.remove {
+			if s.op == editDelete {
 				// Prefer the preceding comma, or consume the following one
 				// when deleting the first of several members.
 				s.start = member
@@ -265,7 +288,7 @@ func (s *editScanner) container(parts []pathPart, depth int, object bool) bool {
 		}
 		count++
 	}
-	if !found && len(parts) > 0 && !s.remove {
+	if !found && len(parts) > 0 && s.op != editDelete && s.op != editRename {
 		if len(parts) != 1 || !object && !parts[0].appendAtEnd && parts[0].index != count {
 			return false
 		}
@@ -306,12 +329,12 @@ func (s *editScanner) relativeArray(parts []pathPart, depth int) bool {
 	}
 	s.pos++
 	if count < distance {
-		return s.remove
+		return s.op == editDelete || s.op == editRename
 	}
 	span := tail[count%distance]
 	if len(parts) == 1 {
 		s.start, s.end = span.start, span.end
-		if s.remove {
+		if s.op == editDelete {
 			s.start = span.comma
 			if count == distance && count > 1 {
 				s.end = tail[1].comma + 1
@@ -333,7 +356,11 @@ func (s *editScanner) relativeArray(parts []pathPart, depth int) bool {
 
 func (s *editScanner) splice(values []any, before bool) ([]byte, error) {
 	size := len(s.data) - (s.end - s.start)
-	if !s.remove {
+	if s.op == editRename {
+		if s.end > s.start {
+			size += len(s.key) + 2
+		}
+	} else if s.op != editDelete {
 		size += 24
 		if s.addKey {
 			size += len(s.key) + 3
@@ -344,7 +371,9 @@ func (s *editScanner) splice(values []any, before bool) ([]byte, error) {
 	if s.comma && len(values) > 0 {
 		out = append(out, ',')
 	}
-	if s.addKey {
+	if s.op == editRename && s.end > s.start {
+		out = appendJSONString(out, s.key)
+	} else if s.addKey {
 		out = appendJSONString(out, s.key)
 		out = append(out, ':')
 	}

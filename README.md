@@ -217,7 +217,7 @@ for _, item := range obj.GetArray("items") {
 ### 预编译路径
 
 反复访问同一条路径时，可以用 `CompilePath` 解析一次，复用返回的 `Path`。
-它支持 `Get`、`Set`、`Delete`、`Insert` 和 `Append`。负数索引按每次操作时的数组长度
+它支持 `Get`、`Set`、`Delete`、`Rename`、`Insert` 和 `Append`。负数索引按每次操作时的数组长度
 计算。`Path` 的零值表示根路径。同一个 `Path` 可以跨协程共享；并发修改
 同一棵树仍需自行同步。
 
@@ -283,6 +283,18 @@ fmt.Println(text, string(data))
 字符串；要写入其中的 JSON 值，可传入 `json.RawMessage`。
 `Delete` 和 `DeleteBytes` 不允许空路径。路径不存在时仍成功返回紧凑 JSON；
 需要判断是否实际删除时，请用 `(*Value).Delete`。
+
+`Rename` 和 `RenameBytes` 只修改同一个对象内的字段名。源路径必须以对象键
+结尾；新名称按完整的 UTF-8 字符串处理，可以为空，也可以包含点或方括号。
+
+```go
+text, err := jtree.Rename(`{"user":{"id":1}}`, "user.id", "user.id")
+// {"user":{"user.id":1}}
+```
+
+源字段不存在或名称相同时不做修改。若目标字段已存在（包括值为 `null`），
+返回 `ErrKeyExists`。`obj.Rename(path, newKey)` 和 `Path.Rename` 还会报告
+是否实际改名，原来的子节点引用仍然有效。批量修改使用 `WithRename`。
 
 `Append` 和 `AppendBytes` 可以向指定数组一次追加多个值，空路径表示根数组。
 缺失的数组按 `Set` 的规则创建；已有的目标必须是数组，`null` 也会返回类型错误。
