@@ -80,6 +80,27 @@ func ExampleGetMany() {
 	// Output: "Alice" 2 true
 }
 
+func ExampleCompilePaths() {
+	fields, err := jtree.CompilePaths("user.id", "items[-1]")
+	if err != nil {
+		panic(err)
+	}
+	var raw [][]byte
+	for _, row := range []string{
+		`{"user":{"id":1},"items":[10,20]}`,
+		`{"user":{"id":2},"items":[30]}`,
+	} {
+		raw, err = fields.GetManyInto(raw, []byte(row))
+		if err != nil {
+			panic(err)
+		}
+		fmt.Println(string(raw[0]), string(raw[1]))
+	}
+	// Output:
+	// 1 20
+	// 2 30
+}
+
 func ExampleEdit() {
 	text, err := jtree.Edit(`{"items":[1],"secret":true}`,
 		jtree.WithAppend("items", 2, 3),

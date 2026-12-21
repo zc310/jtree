@@ -7,14 +7,31 @@ import "fmt"
 // first duplicate key wins. Missing or mismatched paths yield nil; JSON
 // null yields the bytes "null". Do not modify data while using the views.
 func GetMany(data []byte, paths ...string) ([][]byte, error) {
-	var root selection
+	set, err := CompilePaths(paths...)
+	if err != nil {
+		return nil, err
+	}
+	return set.GetMany(data)
+}
+
+// PathSet holds ordered paths for repeated batch reads. It is immutable
+// and safe for concurrent use. The zero value selects no paths.
+type PathSet struct {
+	root *selection
+	size int
+}
+
+// CompilePaths parses paths and shares common prefixes. Results retain
+// the original order, including repeated paths.
+func CompilePaths(paths ...string) (PathSet, error) {
+	root := new(selection)
 	for i, path := range paths {
 		var inline [8]pathPart
 		parts, err := parsePath(path, inline[:0])
 		if err != nil {
-			return nil, fmt.Errorf("jtree: path %d: %w", i+1, err)
+			return PathSet{}, fmt.Errorf("jtree: path %d: %w", i+1, err)
 		}
-		node := &root
+		node := root
 		for _, part := range parts {
 			if part.isIndex {
 				if node.indexes == nil {
@@ -32,22 +49,41 @@ func GetMany(data []byte, paths ...string) ([][]byte, error) {
 					node.keys = make(map[string]*selection)
 				}
 				if node.keys[part.key] == nil {
-					node.keys[part.key] = &selection{}
+					node.keys[part.key] = &selection{slot: len(node.keys)}
 				}
 				node = node.keys[part.key]
 			}
 		}
 		node.results = append(node.results, i)
 	}
+	return PathSet{root: root, size: len(paths)}, nil
+}
+
+// GetMany returns raw JSON views using the same rules as [GetMany].
+func (p PathSet) GetMany(data []byte) ([][]byte, error) {
+	return p.GetManyInto(nil, data)
+}
+
+// GetManyInto is like [PathSet.GetMany] but reuses dst's backing array
+// when possible. Results replace previous entries and reference data.
+// Invalid JSON returns nil and leaves dst unchanged.
+func (p PathSet) GetManyInto(dst [][]byte, data []byte) ([][]byte, error) {
 	if !ValidBytes(data) {
 		return nil, fmt.Errorf("jtree: invalid JSON")
 	}
-	out := make([][]byte, len(paths))
-	if len(paths) > 0 {
-		s := quickScanner{data: data}
-		s.selectValues(&root, out, 0)
+	if cap(dst) < p.size || dst == nil {
+		dst = make([][]byte, p.size)
+	} else {
+		dst = dst[:p.size]
+		for i := range dst {
+			dst[i] = nil
+		}
 	}
-	return out, nil
+	if p.size > 0 {
+		s := quickScanner{data: data}
+		s.selectValues(p.root, dst, 0)
+	}
+	return dst, nil
 }
 
 type selection struct {
@@ -55,7 +91,7 @@ type selection struct {
 	indexes map[int]*selection
 	results []int
 	lowest  int
-	seen    bool
+	slot    int // ordinal among the parent object's selected keys
 }
 
 // Input has already been validated. Visit shared prefixes once, skipping
@@ -73,7 +109,12 @@ func (s *quickScanner) selectValues(node *selection, out [][]byte, depth int) {
 		if c == '{' {
 			close = '}'
 		}
-		var offsets []int
+		var inline [4]int
+		offsets := inline[:0]
+		// Track first occurrences locally so concurrent reads never modify
+		// the compiled paths. Most objects need only one word.
+		var seen uint64
+		var extra []uint64
 		count := 0
 		for ; s.next() != close; count++ {
 			if count != 0 {
@@ -84,10 +125,18 @@ func (s *quickScanner) selectValues(node *selection, out [][]byte, depth int) {
 			if c == '{' {
 				child = node.keys[string(quickUnquote(s.quoted()))]
 				if child != nil {
-					if child.seen {
+					word := &seen
+					if child.slot >= 64 {
+						if extra == nil {
+							extra = make([]uint64, (len(node.keys)-1)/64)
+						}
+						word = &extra[child.slot/64-1]
+					}
+					mask := uint64(1) << (child.slot % 64)
+					if *word&mask != 0 {
 						child = nil
 					} else {
-						child.seen = true
+						*word |= mask
 					}
 				}
 				s.next()

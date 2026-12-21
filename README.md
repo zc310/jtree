@@ -92,6 +92,27 @@ fmt.Println(string(raw[0]), string(raw[1]), string(raw[2]), raw[3] == nil)
 需要复用输入时，请先复制要保留的结果。重复键取第一次出现的值；路径缺失或
 类型不匹配返回 `nil`。JSON 或路径语法错误时，整个调用返回 `nil` 和错误。
 
+多份文档读取同一组字段时，可用 `CompilePaths` 预先解析路径并共享公共前缀：
+
+```go
+fields, err := jtree.CompilePaths("user.id", "user.name", "items[-1]")
+if err != nil {
+    return err
+}
+var raw [][]byte
+for _, data := range documents {
+    raw, err = fields.GetManyInto(raw, data)
+    if err != nil {
+        return err
+    }
+    fmt.Println(string(raw[0]), string(raw[1]), string(raw[2]))
+}
+```
+
+`fields.GetMany(data)` 每次返回新的结果列表。`GetManyInto` 在容量足够时
+覆盖旧列表，未命中的位置重置为 `nil`。两者都校验完整输入，结果中的每个值
+仍引用输入字节。多个协程可以共享 `PathSet`，各自使用独立的结果列表。
+
 ## XML 转 JSON
 
 `jtree.ParseXML(text)`、`jtree.ParseXMLBytes(data)` 和 `jtree.DecodeXML(reader)`
