@@ -83,6 +83,45 @@ func BenchmarkSmallValues(b *testing.B) {
 	}
 }
 
+func BenchmarkParserReuse(b *testing.B) {
+	small := []byte(`{"name":"first","count":12345,"values":[1,2,3],"nested":{"text":"value"}}`)
+	large := benchmarkDocument(b, 1000)
+	for _, tc := range []struct {
+		name         string
+		data         []byte
+		text, number string
+	}{
+		{"small", small, "name", "count"},
+		{"large", large, "customer.name", "items[0].price"},
+	} {
+		for _, mode := range []string{"parse", "read", "clone"} {
+			b.Run(tc.name+"/"+mode, func(b *testing.B) {
+				var p jtree.Parser
+				v, err := p.ParseBytes(tc.data)
+				if err != nil || v.GetStr(tc.text) == "" || v.GetInt64(tc.number) == 0 {
+					b.Fatalf("invalid benchmark input or path: %v", err)
+				}
+				b.ReportAllocs()
+				b.ResetTimer()
+				for i := 0; i < b.N; i++ {
+					v, err := p.ParseBytes(tc.data)
+					if err != nil {
+						b.Fatal(err)
+					}
+					switch mode {
+					case "read":
+						benchmarkString = v.GetStr(tc.text)
+						v.GetInt64(tc.number)
+						v.GetFloat(tc.number)
+					case "clone":
+						benchmarkTreeValue = v.Clone()
+					}
+				}
+			})
+		}
+	}
+}
+
 func BenchmarkChangingKeys(b *testing.B) {
 	data := []byte("[" + strings.Repeat(`{"id":1,"sku":"a","qty":2},{"qty":3,"sku":"b","id":2},`, 100) + `null]`)
 	b.Run("jtree", func(b *testing.B) {

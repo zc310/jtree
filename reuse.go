@@ -1,12 +1,16 @@
 package jtree
 
-import "strings"
+import (
+	"strings"
+	"unsafe"
+)
 
 // Parser reuses storage across JSON documents. Its zero value is ready to use.
 // A returned tree and all its nodes are valid only until the next Parse or
 // ParseBytes call, even if that call fails. Clone nodes before keeping them.
 // Do not copy a Parser after first use or use it concurrently.
 type Parser struct {
+	input      []byte // reused backing storage for ParseBytes
 	values     blocks[Value]
 	fields     blocks[field]
 	headers    blocks[fields]
@@ -53,6 +57,18 @@ func (l *objectLayout) learn(keys []string, sorted fields) {
 
 // Parse parses exactly one JSON value from text.
 func (p *Parser) Parse(text string) (*Value, error) {
+	return p.parse(text, false)
+}
+
+// ParseBytes parses one JSON value. The caller may immediately reuse data.
+func (p *Parser) ParseBytes(data []byte) (*Value, error) {
+	p.input = append(p.input[:0], data...)
+	// Slice and string headers share the same pointer and length prefix. The
+	// buffer and returned tree are both invalidated by the next parse call.
+	return p.parse(*(*string)(unsafe.Pointer(&p.input)), true)
+}
+
+func (p *Parser) parse(text string, borrowed bool) (*Value, error) {
 	p.values.reset()
 	p.fields.reset()
 	p.headers.reset()
@@ -65,12 +81,7 @@ func (p *Parser) Parse(text string) (*Value, error) {
 		}
 	}
 	p.usedArrays = 0
-	return (&jsonParser{data: text, reuse: p}).parse()
-}
-
-// ParseBytes parses one JSON value. The caller may immediately reuse data.
-func (p *Parser) ParseBytes(data []byte) (*Value, error) {
-	return p.Parse(string(data))
+	return (&jsonParser{data: text, borrowed: borrowed, reuse: p}).parse()
 }
 
 // Separate blocks keep published node and field pointers stable as we grow.

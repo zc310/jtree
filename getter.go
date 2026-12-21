@@ -41,8 +41,8 @@ func (v *Value) GetArray(path string) []*Value {
 // and conversion failures return the first default, or the zero value of T.
 // An empty path selects v. Use v.Get to distinguish lookup errors.
 func Get[T any](v *Value, path string, def ...T) T {
-	node, found, err := v.Get(path)
-	if err == nil && found && node.kind != KindNull {
+	node := v.getNode(path)
+	if node != nil && node.kind != KindNull {
 		var result T
 		if readInto(node, &result) {
 			return result
@@ -55,8 +55,28 @@ func Get[T any](v *Value, path string, def ...T) T {
 	return zero
 }
 
-func readInto(v *Value, dst any) bool {
-	switch out := dst.(type) {
+// Typed getters discard path errors. Avoid building path parts for a single key.
+func (v *Value) getNode(path string) *Value {
+	if v == nil || path == "" {
+		return v
+	}
+	if v.kind == KindObject {
+		for i := 0; i < len(path); i++ {
+			c := path[i]
+			if c >= 0x80 || c == '.' || c == '[' || c == ']' {
+				node, _, _ := v.Get(path)
+				return node
+			}
+		}
+		node, _ := v.lookup(path)
+		return node
+	}
+	node, _, _ := v.Get(path)
+	return node
+}
+
+func readInto[T any](v *Value, dst *T) bool {
+	switch out := any(dst).(type) {
 	case *int:
 		if v.kind != KindNumber {
 			return false
@@ -73,8 +93,11 @@ func readInto(v *Value, dst any) bool {
 		*out = n
 		return err == nil
 	case *string:
-		*out = v.text
-		return v.kind == KindString
+		if v.kind != KindString {
+			return false
+		}
+		*out = v.ownedString(v.text)
+		return true
 	case *bool:
 		*out = v.boolean
 		return v.kind == KindBool
@@ -120,8 +143,14 @@ func readInto(v *Value, dst any) bool {
 			}
 		}
 	}
+	// Keep the fast-path destination from escaping through json.Unmarshal.
+	var decoded T
 	data, err := v.MarshalTo(nil)
-	return err == nil && json.Unmarshal(data, dst) == nil
+	if err != nil || json.Unmarshal(data, &decoded) != nil {
+		return false
+	}
+	*dst = decoded
+	return true
 }
 
 func readSlice[T any](v *Value, dst *[]T) bool {

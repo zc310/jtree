@@ -8,6 +8,7 @@ import (
 	"math"
 	"sort"
 	"strconv"
+	"strings"
 	"unicode/utf8"
 )
 
@@ -64,6 +65,7 @@ var (
 type Value struct {
 	kind     Kind
 	boolean  bool
+	borrowed bool // text and field keys may reference Parser's reusable input
 	sizeHint uint32
 	text     string
 	data     any
@@ -240,7 +242,15 @@ func (v *Value) String() (string, error) {
 	if err := v.require(KindString); err != nil {
 		return "", err
 	}
-	return v.text, nil
+	return v.ownedString(v.text), nil
+}
+
+// Only strings escaping the tree need to outlive the parser's input.
+func (v *Value) ownedString(s string) string {
+	if v.borrowed {
+		return strings.Clone(s)
+	}
+	return s
 }
 
 // Number returns the original JSON number as a json.Number.
@@ -248,16 +258,16 @@ func (v *Value) Number() (json.Number, error) {
 	if err := v.require(KindNumber); err != nil {
 		return "", err
 	}
-	return json.Number(v.text), nil
+	return json.Number(v.ownedString(v.text)), nil
 }
 
 // Int64 converts an integer-form JSON number to int64. Numbers with a
 // fractional or exponent part, and integers outside the int64 range, fail.
 func (v *Value) Int64() (int64, error) {
-	n, err := v.Number()
-	if err != nil {
+	if err := v.require(KindNumber); err != nil {
 		return 0, err
 	}
+	n := json.Number(v.text)
 	i, err := n.Int64()
 	if err != nil {
 		return 0, fmt.Errorf("jtree: convert %q to int64: %w", n, err)
@@ -268,10 +278,10 @@ func (v *Value) Int64() (int64, error) {
 // Float64 converts a JSON number to float64 using strconv's rounding and
 // overflow behavior. Very small numbers can underflow to zero.
 func (v *Value) Float64() (float64, error) {
-	n, err := v.Number()
-	if err != nil {
+	if err := v.require(KindNumber); err != nil {
 		return 0, err
 	}
+	n := json.Number(v.text)
 	f, err := n.Float64()
 	if err != nil {
 		return 0, fmt.Errorf("jtree: convert %q to float64: %w", n, err)
@@ -315,13 +325,13 @@ func (v *Value) Keys() ([]string, error) {
 	if f, ok := v.data.(*fields); ok {
 		keys := make([]string, len(*f))
 		for i, entry := range *f {
-			keys[i] = entry.key
+			keys[i] = v.ownedString(entry.key)
 		}
 		return keys, nil
 	}
 	keys := make([]string, 0, len(v.data.(map[string]*Value)))
 	for key := range v.data.(map[string]*Value) {
-		keys = append(keys, key)
+		keys = append(keys, v.ownedString(key))
 	}
 	sort.Strings(keys)
 	return keys, nil
@@ -369,19 +379,44 @@ func (v *Value) Clone() *Value {
 	}
 	if v.kind != KindObject && v.kind != KindArray {
 		out := *v
+		out.text = v.ownedString(v.text)
+		out.borrowed = false
 		return &out
 	}
-	return cloneValue(v, make(map[*Value]*Value))
+	var text strings.Builder
+	return cloneValue(v, make(map[*Value]*Value), &text)
 }
 
-func cloneValue(v *Value, seen map[*Value]*Value) *Value {
+// Pack short borrowed strings together. Limit the backing storage retained
+// by any single extracted string, and copy long strings separately.
+func cloneText(v *Value, s string, buf *strings.Builder) string {
+	if !v.borrowed {
+		return s
+	}
+	if len(s) == 0 {
+		return ""
+	}
+	if len(s) > 1024 {
+		return strings.Clone(s)
+	}
+	if buf.Cap()-buf.Len() < len(s) {
+		size := minInt(4096, maxInt(16, 2*buf.Cap()))
+		buf.Reset()
+		buf.Grow(maxInt(size, len(s)))
+	}
+	start := buf.Len()
+	buf.WriteString(s)
+	return buf.String()[start:]
+}
+
+func cloneValue(v *Value, seen map[*Value]*Value, text *strings.Builder) *Value {
 	if v == nil {
 		return nil
 	}
 	if cloned, ok := seen[v]; ok {
 		return cloned
 	}
-	cloned := &Value{kind: v.kind, text: v.text, boolean: v.boolean, sizeHint: v.sizeHint}
+	cloned := &Value{kind: v.kind, boolean: v.boolean, sizeHint: v.sizeHint}
 	seen[v] = cloned
 	switch v.kind {
 	case KindObject:
@@ -389,7 +424,7 @@ func cloneValue(v *Value, seen map[*Value]*Value) *Value {
 			out := make(fields, len(*f))
 			cloned.data = &out
 			for i, entry := range *f {
-				out[i] = field{entry.key, cloneValue(entry.value, seen)}
+				out[i] = field{cloneText(v, entry.key, text), cloneValue(entry.value, seen, text)}
 			}
 			break
 		}
@@ -397,16 +432,17 @@ func cloneValue(v *Value, seen map[*Value]*Value) *Value {
 		c := make(map[string]*Value, len(obj))
 		cloned.data = c
 		for key, child := range obj {
-			c[key] = cloneValue(child, seen)
+			c[cloneText(v, key, text)] = cloneValue(child, seen, text)
 		}
 	case KindArray:
 		arr := v.data.([]*Value)
 		values := make([]*Value, len(arr))
 		cloned.data = values
 		for i, child := range arr {
-			values[i] = cloneValue(child, seen)
+			values[i] = cloneValue(child, seen, text)
 		}
 	default:
+		cloned.text = cloneText(v, v.text, text)
 		cloned.data = v.data
 	}
 	return cloned
@@ -427,9 +463,9 @@ func interfaceValue(v *Value, active map[*Value]bool) (any, error) {
 	}
 	switch v.kind {
 	case KindString:
-		return v.text, nil
+		return v.ownedString(v.text), nil
 	case KindNumber:
-		return json.Number(v.text), nil
+		return json.Number(v.ownedString(v.text)), nil
 	case KindBool:
 		return v.boolean, nil
 	case KindNull:
@@ -453,7 +489,7 @@ func interfaceValue(v *Value, active map[*Value]bool) (any, error) {
 				if err != nil {
 					return nil, err
 				}
-				result[entry.key] = item
+				result[v.ownedString(entry.key)] = item
 			}
 			return result, nil
 		}
@@ -464,7 +500,7 @@ func interfaceValue(v *Value, active map[*Value]bool) (any, error) {
 			if err != nil {
 				return nil, err
 			}
-			result[key] = item
+			result[v.ownedString(key)] = item
 		}
 		return result, nil
 	default:

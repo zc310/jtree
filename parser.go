@@ -15,6 +15,7 @@ type jsonParser struct {
 	learned    uint32 // at most one update per layout per document
 	reuse      *Parser
 	data       string
+	borrowed   bool // data is Parser's reusable input buffer
 	pos        int
 	free       []Value
 	freeFields fields
@@ -51,6 +52,7 @@ func (p *jsonParser) newValue() *Value {
 	}
 	value := &p.free[0]
 	p.free = p.free[1:]
+	value.borrowed = p.borrowed
 	return value
 }
 
@@ -208,7 +210,10 @@ func (p *jsonParser) parseObject(depth int) (*Value, error) {
 			if count+1 < layout.n {
 				slots = compactPrefix(slots)
 			}
-			return p.smallObject(slots), nil
+			// All keys came from immutable layout tokens, including prefixes.
+			obj := p.smallObject(slots)
+			obj.borrowed = false
+			return obj, nil
 		case ',':
 			p.pos++
 		default:

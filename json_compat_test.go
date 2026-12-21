@@ -233,6 +233,90 @@ func TestParserReuse(t *testing.T) {
 	}
 }
 
+func TestParserReuseParseBytes(t *testing.T) {
+	var p Parser
+	input := []byte(`{"name":"first","count":12,"values":[1,2,3],"nested":{"text":"value"}}`)
+	v, err := p.ParseBytes(input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	clone := v.Clone()
+	name := v.GetStr("name")
+	if name != "first" {
+		t.Fatalf("GetStr(name) = %q", name)
+	}
+	text, err := mustGet(t, v, "name").String()
+	if err != nil || text != "first" {
+		t.Fatalf("String(name) = %q, %v", text, err)
+	}
+	count, err := mustGet(t, v, "count").Number()
+	if err != nil || count != "12" {
+		t.Fatalf("Number(count) = %q, %v", count, err)
+	}
+	keys, err := v.Keys()
+	if err != nil {
+		t.Fatal(err)
+	}
+	iface, err := v.Interface()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range input {
+		input[i] = 'x'
+	}
+	if got := v.GetStr("name"); got != "first" {
+		t.Fatalf("caller buffer changed tree: %q", got)
+	}
+	// Overwrite the entire existing buffer, even though parsing fails.
+	if _, err := p.ParseBytes(input); err == nil {
+		t.Fatal("expected invalid JSON")
+	}
+
+	small, err := p.ParseBytes([]byte(`[true,null]`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := small.MarshalJSON(); err != nil || string(got) != `[true,null]` {
+		t.Fatalf("small parse = %s, %v", got, err)
+	}
+
+	large := []byte(`[` + strings.Repeat(`{"a":1,"b":"text"},`, 600) + `null]`)
+	if _, err := p.ParseBytes(large); err != nil {
+		t.Fatal(err)
+	}
+	const wantJSON = `{"count":12,"name":"first","nested":{"text":"value"},"values":[1,2,3]}`
+	if got, err := clone.MarshalJSON(); err != nil || string(got) != wantJSON {
+		t.Fatalf("clone after ParseBytes reuse = %s, %v", got, err)
+	}
+	if name != "first" || text != "first" || count != "12" {
+		t.Fatalf("extracted scalars changed: name %q, text %q, count %q", name, text, count)
+	}
+	if !reflect.DeepEqual(keys, []string{"count", "name", "nested", "values"}) {
+		t.Fatalf("keys changed: %v", keys)
+	}
+	gotIface, err := json.Marshal(iface)
+	if err != nil || string(gotIface) != wantJSON {
+		t.Fatalf("Interface changed = %s, %v", gotIface, err)
+	}
+}
+
+func TestParserCloneBorrowedStrings(t *testing.T) {
+	var p Parser
+	data := []byte(`{"a":"","b":"` + strings.Repeat("x", 1025) + `","c":[` +
+		strings.Repeat(`"界",12345,`, 1500) + `null],"d":1,"e":2,"f":3,"g":4,"h":5,"i":6}`)
+	v, err := p.ParseBytes(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	copyTree := v.Clone()
+	if _, err := p.ParseBytes(bytes.Repeat([]byte(" "), len(data))); err == nil {
+		t.Fatal("expected invalid JSON")
+	}
+	if got, err := copyTree.MarshalJSON(); err != nil || !bytes.Equal(got, data) {
+		t.Fatalf("clone changed after buffer reuse: %v", err)
+	}
+}
+
 func TestParserLayoutChanges(t *testing.T) {
 	var p Parser
 	for _, text := range []string{
