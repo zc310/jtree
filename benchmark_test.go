@@ -144,6 +144,28 @@ func BenchmarkParserReuse(b *testing.B) {
 	}
 }
 
+func BenchmarkParserArrayLengths(b *testing.B) {
+	long := "[" + strings.Repeat("1,", 4095) + "1]"
+	for _, tc := range []struct{ name, second string }{
+		{"Fixed", long}, {"Alternating", "[1]"},
+	} {
+		b.Run(tc.name, func(b *testing.B) {
+			var p jtree.Parser
+			docs := [2]string{long, tc.second}
+			if _, err := p.Parse(long); err != nil {
+				b.Fatal(err)
+			}
+			b.ReportAllocs()
+			b.ResetTimer()
+			for i := 0; i < b.N; i++ {
+				if _, err := p.Parse(docs[i%2]); err != nil {
+					b.Fatal(err)
+				}
+			}
+		})
+	}
+}
+
 func BenchmarkChangingKeys(b *testing.B) {
 	data := []byte("[" + strings.Repeat(`{"id":1,"sku":"a","qty":2},{"qty":3,"sku":"b","id":2},`, 100) + `null]`)
 	b.Run("jtree", func(b *testing.B) {

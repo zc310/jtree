@@ -14,7 +14,7 @@ type Parser struct {
 	values     blocks[Value]
 	fields     blocks[field]
 	headers    blocks[fields]
-	arrays     []any // boxed []*Value slices, in opening bracket order
+	arrays     []arrayCache // in opening bracket order
 	usedArrays int
 	layouts    [16]*objectLayout
 }
@@ -82,12 +82,9 @@ func (p *Parser) reset() {
 	p.values.reset()
 	p.fields.reset()
 	p.headers.reset()
-	for _, boxed := range p.arrays[:p.usedArrays] {
-		if boxed != nil {
-			s := boxed.([]*Value)
-			for i := range s {
-				s[i] = nil
-			}
+	for _, a := range p.arrays[:p.usedArrays] {
+		for i := range a.items {
+			a.items[i] = nil
 		}
 	}
 	p.usedArrays = 0
@@ -120,26 +117,30 @@ func (b *blocks[T]) next(size int) []T {
 	return b.list[i]
 }
 
+type arrayCache struct {
+	items []*Value // full capacity stays private to the parser
+	boxed any      // published slice, capped at its length
+}
+
 func (p *Parser) startArray() (int, []*Value) {
 	i := p.usedArrays
 	p.usedArrays++
 	if i == len(p.arrays) {
-		p.arrays = append(p.arrays, nil)
+		p.arrays = append(p.arrays, arrayCache{})
 	}
-	if cached := p.arrays[i]; cached != nil {
-		return i, cached.([]*Value)[:0]
-	}
-	return i, nil
+	a := &p.arrays[i]
+	// If parsing fails before finishArray, reset must clear every slot
+	// that might have been written, even beyond the previous length.
+	a.items = a.items[:cap(a.items)]
+	return i, a.items[:0]
 }
 
 func (p *Parser) finishArray(i int, items []*Value) any {
 	// Reuse the boxed slice header when both length and storage match.
-	if cached := p.arrays[i]; cached != nil {
-		old := cached.([]*Value)
-		if len(old) == len(items) {
-			return cached // appending exactly len(old) items cannot reallocate
-		}
+	a := &p.arrays[i]
+	a.items = items
+	if a.boxed == nil || len(a.boxed.([]*Value)) != len(items) {
+		a.boxed = items[:len(items):len(items)]
 	}
-	p.arrays[i] = items[:len(items):len(items)]
-	return p.arrays[i]
+	return a.boxed
 }

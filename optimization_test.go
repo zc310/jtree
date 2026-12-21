@@ -58,6 +58,42 @@ func TestInterfaceCycleAndNilAccessors(t *testing.T) {
 	}
 }
 
+func TestParserArrayCapacity(t *testing.T) {
+	var p Parser
+	const long = `[1,2,3,4,5,6,7,8]`
+	if _, err := p.Parse(long); err != nil {
+		t.Fatal(err)
+	}
+	first := &p.arrays[0].items[0]
+	v, err := p.Parse(`[9]`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cap(v.data.([]*Value)) != 1 {
+		t.Fatal("published array exposes spare parser capacity")
+	}
+	if err := v.Append(10); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.Parse(`[1,2,[3],4,`); err == nil {
+		t.Fatal("accepted incomplete array")
+	}
+	if _, err := p.Parse(`null`); err != nil {
+		t.Fatal(err)
+	}
+	for _, a := range p.arrays {
+		for _, child := range a.items[:cap(a.items)] {
+			if child != nil {
+				t.Fatal("retained child after failed parse")
+			}
+		}
+	}
+	v, err = p.Parse(long)
+	if err != nil || mustJSON(t, v) != long || &p.arrays[0].items[0] != first {
+		t.Fatalf("failed to reuse array storage: %v", err)
+	}
+}
+
 func TestParserLayoutKeyNormalization(t *testing.T) {
 	var p Parser
 	for _, text := range []string{
