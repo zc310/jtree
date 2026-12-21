@@ -33,23 +33,55 @@ func TestParserDecode(t *testing.T) {
 	}
 }
 
+func TestParserMixedInputs(t *testing.T) {
+	var p Parser
+	const doc = `{"key":"original"}`
+	v, err := p.Decode(strings.NewReader(doc))
+	if err != nil {
+		t.Fatal(err)
+	}
+	saved := v.Clone()
+	data := []byte(`["short"]`)
+	v, err = p.ParseBytes(data)
+	data[2] = '!'
+	if err != nil || mustJSON(t, v) != `["short"]` {
+		t.Fatalf("ParseBytes: %v", err)
+	}
+	var last *Value
+	err = p.DecodeEach(strings.NewReader(`1 "last"`), func(_ int, item *Value) error {
+		last = item.Clone()
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	v, err = p.Decode(iotest.DataErrReader(strings.NewReader("true")))
+	if err != nil || mustJSON(t, v) != "true" || mustJSON(t, last) != `"last"` || mustJSON(t, saved) != doc {
+		t.Fatalf("mixed input reuse: %v", err)
+	}
+}
+
 func BenchmarkDecodeReader(b *testing.B) {
 	doc := `[` + strings.Repeat(`{"id":123,"name":"sample"},`, 500) + `null]`
 	var p Parser
 	for _, tc := range []struct {
 		name   string
 		decode func(io.Reader) (*Value, error)
-	}{{"Decode", Decode}, {"Parser", p.Decode}} {
+	}{{"Decode", Decode}, {"Parser", p.Decode}, {"ParserReadOnly", p.Decode}} {
 		b.Run(tc.name, func(b *testing.B) {
 			r := strings.NewReader(doc)
-			if _, err := tc.decode(r); err != nil {
+			var src io.Reader = r
+			if tc.name == "ParserReadOnly" {
+				src = struct{ io.Reader }{r}
+			}
+			if _, err := tc.decode(src); err != nil {
 				b.Fatal(err)
 			}
 			b.ReportAllocs()
 			b.ResetTimer()
 			for i := 0; i < b.N; i++ {
 				r.Reset(doc)
-				if _, err := tc.decode(r); err != nil {
+				if _, err := tc.decode(src); err != nil {
 					b.Fatal(err)
 				}
 			}

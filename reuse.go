@@ -1,6 +1,7 @@
 package jtree
 
 import (
+	"bytes"
 	"strings"
 	"unsafe"
 )
@@ -10,7 +11,7 @@ import (
 // call, even if that call fails. Clone nodes before keeping them.
 // Do not copy a Parser after first use or use it concurrently.
 type Parser struct {
-	input      []byte // reused backing storage for ParseBytes
+	input      bytes.Buffer // shared by byte, reader and stream parsing
 	values     blocks[Value]
 	fields     blocks[field]
 	headers    blocks[fields]
@@ -62,8 +63,13 @@ func (p *Parser) Parse(text string) (*Value, error) {
 
 // ParseBytes parses one JSON value. The caller may immediately reuse data.
 func (p *Parser) ParseBytes(data []byte) (*Value, error) {
-	p.input = append(p.input[:0], data...)
-	return p.parse(readOnlyString(p.input), true)
+	return p.parse(p.copyInput(data), true)
+}
+
+func (p *Parser) copyInput(data []byte) string {
+	p.input.Reset()
+	p.input.Write(data)
+	return readOnlyString(p.input.Bytes())
 }
 
 // readOnlyString borrows data using the shared pointer and length prefix

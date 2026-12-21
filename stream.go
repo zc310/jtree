@@ -47,8 +47,7 @@ func (s *streamValue) UnmarshalJSON(data []byte) error {
 	j := jsonParser{reuse: s.parser}
 	if p := s.parser; p != nil {
 		p.reset()
-		p.input = append(p.input[:0], data...)
-		j.data, j.borrowed = readOnlyString(p.input), true
+		j.data, j.borrowed = p.copyInput(data), true
 	} else {
 		j.data = string(data)
 	}

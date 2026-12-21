@@ -8,6 +8,19 @@
 go test -run='^$' -bench='^BenchmarkJSON$' -benchmem -benchtime=300ms -count=3 -cpu=1
 ```
 
+## 复用 Reader 输入缓冲区
+
+Go 1.28rc1，Linux amd64，单线程。`BenchmarkDecodeReader` 在预热后重复读取
+包含 500 个相同结构对象和一个 `null` 的数组，复用 `strings.Reader`。
+
+```sh
+go test -run '^$' -bench '^BenchmarkDecodeReader$' -cpu=1 -benchtime=300ms
+```
+
+`Parser.Decode` 在 `strings.Reader` 提供 `WriteTo` 和仅暴露 `Read` 时，
+每次分配均从 48 B / 1 次降至 0 B / 0 次。两种路径耗时均约 23–24 µs。
+首次解析、缓冲区扩容、转义字符串解码等仍可能产生分配。
+
 ## JSON Patch 解析与执行
 
 本节单独使用 Go 1.28rc1、linux/amd64、AMD Ryzen 9 5950X，默认 `-cpu=32`。

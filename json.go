@@ -1,7 +1,6 @@
 package jtree
 
 import (
-	"bytes"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -65,13 +64,12 @@ func (p *Parser) Decode(reader io.Reader) (*Value, error) {
 	if reader == nil {
 		return nil, fmt.Errorf("jtree: nil reader")
 	}
-	buf := bytes.NewBuffer(p.input[:0])
-	_, err := io.Copy(buf, reader)
-	p.input = buf.Bytes()
+	p.input.Reset()
+	_, err := io.Copy(&p.input, reader)
 	if err != nil {
 		return nil, fmt.Errorf("jtree: read JSON: %w", err)
 	}
-	return (&jsonParser{data: readOnlyString(p.input), borrowed: true, reuse: p}).parse()
+	return (&jsonParser{data: readOnlyString(p.input.Bytes()), borrowed: true, reuse: p}).parse()
 }
 
 // MarshalTo appends compact JSON to dst without a trailing newline.
