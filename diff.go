@@ -55,6 +55,7 @@ func validateDiffInputs(v, target *Value) error {
 type differ struct {
 	changes  []Change
 	snapshot bool
+	patch    *patchWriter
 }
 
 func diffTrees(left, right *Value, snapshot bool) []Change {
@@ -89,7 +90,34 @@ func (d *differ) compare(path []byte, left, right *Value) {
 			}
 		}
 	}
-	d.changes = append(d.changes, WithSet(string(path), d.value(right)))
+	d.set(path, right, false)
+}
+
+func (d *differ) set(path []byte, value *Value, added bool) {
+	if d.patch != nil {
+		op := "replace"
+		if added {
+			op = "add"
+		}
+		d.patch.write(op, path, value)
+		return
+	}
+	d.changes = append(d.changes, WithSet(string(path), d.value(value)))
+}
+
+func (d *differ) remove(path []byte) {
+	if d.patch != nil {
+		d.patch.write("remove", path, nil)
+		return
+	}
+	d.changes = append(d.changes, WithDelete(string(path)))
+}
+
+func (d *differ) key(path []byte, key string) []byte {
+	if d.patch != nil {
+		return appendPointerKey(path, key)
+	}
+	return appendPathKey(path, key)
 }
 
 func (d *differ) object(path []byte, left, right *Value) {
@@ -99,22 +127,26 @@ func (d *differ) object(path []byte, left, right *Value) {
 	for len(a) > 0 || len(b) > 0 {
 		switch {
 		case len(b) == 0 || len(a) > 0 && a[0] < b[0]:
-			d.changes = append(d.changes, WithDelete(string(appendPathKey(path, a[0]))))
+			d.remove(d.key(path, a[0]))
 			a = a[1:]
 		case len(a) == 0 || b[0] < a[0]:
 			child, _ := right.lookup(b[0])
-			d.changes = append(d.changes, WithSet(string(appendPathKey(path, b[0])), d.value(child)))
+			d.set(d.key(path, b[0]), child, true)
 			b = b[1:]
 		default:
 			old, _ := left.lookup(a[0])
 			next, _ := right.lookup(b[0])
-			d.compare(appendPathKey(path, a[0]), old, next)
+			d.compare(d.key(path, a[0]), old, next)
 			a, b = a[1:], b[1:]
 		}
 	}
 }
 
 func (d *differ) array(path []byte, left, right []*Value) {
+	if d.patch != nil {
+		d.patchArray(path, left, right)
+		return
+	}
 	for i := 0; i < minInt(len(left), len(right)); i++ {
 		d.compare(appendPathIndex(path, i), left[i], right[i])
 	}

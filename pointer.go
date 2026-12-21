@@ -141,26 +141,32 @@ func pointerIndex(token string) (int, error) {
 // JSONPointer converts a compiled path into a plain RFC 6901 pointer.
 // Negative indexes depend on array length and return [ErrInvalidPath].
 func (p Path) JSONPointer() (string, error) {
-	var b strings.Builder
+	var buf [128]byte
+	out := buf[:0]
 	for _, part := range p.parts {
-		b.WriteByte('/')
 		if part.isIndex {
 			if part.index < 0 {
 				return "", fmt.Errorf("%w: negative index has no fixed JSON pointer", ErrInvalidPath)
 			}
-			b.WriteString(strconv.Itoa(part.index))
+			out = strconv.AppendInt(append(out, '/'), int64(part.index), 10)
 			continue
 		}
-		for i := 0; i < len(part.key); i++ {
-			switch part.key[i] {
-			case '~':
-				b.WriteString("~0")
-			case '/':
-				b.WriteString("~1")
-			default:
-				b.WriteByte(part.key[i])
-			}
+		out = appendPointerKey(out, part.key)
+	}
+	return string(out), nil
+}
+
+func appendPointerKey(dst []byte, key string) []byte {
+	dst = append(dst, '/')
+	for i := 0; i < len(key); i++ {
+		switch key[i] {
+		case '~':
+			dst = append(dst, '~', '0')
+		case '/':
+			dst = append(dst, '~', '1')
+		default:
+			dst = append(dst, key[i])
 		}
 	}
-	return b.String(), nil
+	return dst
 }

@@ -282,6 +282,24 @@ func ExampleCreateMergePatch() {
 	// {"name":"Bob"}
 }
 
+func ExampleCreatePatch() {
+	before := `{"items":[1,3]}`
+	after := `{"items":[1,2,3],"note":null}`
+	patch, err := jtree.CreatePatch(before, after)
+	if err != nil {
+		panic(err)
+	}
+	result, err := jtree.ApplyPatch(before, patch)
+	if err != nil {
+		panic(err)
+	}
+	fmt.Println(patch)
+	fmt.Println(result)
+	// Output:
+	// [{"op":"add","path":"/items/1","value":2},{"op":"add","path":"/note","value":null}]
+	// {"items":[1,2,3],"note":null}
+}
+
 func ExampleApplyPatch() {
 	result, err := jtree.ApplyPatch(`{"version":1,"tags":["go"]}`, `[
 		{"op":"test","path":"/version","value":1},

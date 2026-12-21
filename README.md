@@ -432,6 +432,34 @@ result, err := jtree.ApplyPatch(`{"version":1,"tags":["go"]}`, `[
 字符串，先在副本上执行，全部成功后替换原树；成功后请重新获取子节点引用。
 需要将字段设为 `null` 时，可用 `add` 或 `replace` 显式写入 `null`。
 
+### 生成 JSON Patch
+
+`CreatePatch(before, after)` 生成可交给 `ApplyPatch` 的 RFC 6902 操作数组。
+字节版本是 `CreatePatchBytes`。已有树时，`before.CreatePatch(after)` 返回
+可直接传给 `obj.ApplyPatch` 的补丁字符串。
+
+```go
+before := `{"items":[1,3]}`
+after := `{"items":[1,2,3],"note":null}`
+patch, err := jtree.CreatePatch(before, after)
+if err != nil {
+    return err
+}
+// [{"op":"add","path":"/items/1","value":2},{"op":"add","path":"/note","value":null}]
+result, err := jtree.ApplyPatch(before, patch)
+```
+
+比较时忽略对象字段顺序、空白和等价的字符串转义，保留数字写法的变化。
+相同文档生成 `[]`。生成器只使用 `add`、`remove` 和 `replace`，数组长度
+变化时会跳过相同的尾部元素。操作数不保证最少。若补丁的外层数组和操作对象
+使嵌套深度超过 10000 层，生成会返回错误。
+
+| 需求 | 生成 | 应用 |
+| --- | --- | --- |
+| 在 Go 中查看和复用 `[]Change` | `Diff` | `Edit` |
+| 传输标准操作数组，含数组插入或写入 `null` | `CreatePatch` | `ApplyPatch` |
+| 传输以对象为主的增量更新，`null` 表示删除 | `CreateMergePatch` | `MergePatch` |
+
 ## 合并
 
 `Merge(value)` 将传入值合并到当前 `Value`。双方都是对象时，按字段递归合并；
