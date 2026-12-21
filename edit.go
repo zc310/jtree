@@ -126,6 +126,7 @@ func DeleteBytes(data []byte, path string) ([]byte, error) {
 
 type editScanner struct {
 	jsonParser
+	rescanned             int
 	start, end            int
 	remove, spaced, comma bool
 	addKey                bool
@@ -190,11 +191,10 @@ func (s *editScanner) container(parts []pathPart, depth int, object bool) bool {
 	if object {
 		close = '}'
 	}
-	// For a terminal [-1], keep replacing the candidate span until the
-	// array ends. Other relative indexes need the length before descent.
+	// A terminal [-1] only needs the most recent span.
 	last := !object && len(parts) == 1 && parts[0].index == -1
 	if !object && len(parts) > 0 && parts[0].index < 0 && !last {
-		return false
+		return s.relativeArray(parts, depth)
 	}
 	count, comma := 0, -1
 	found := false
@@ -262,6 +262,59 @@ func (s *editScanner) container(parts []pathPart, depth int, object bool) bool {
 	}
 	s.pos++
 	return true
+}
+
+// relativeArray remembers the last few element boundaries without allocating
+// from an untrusted index. Larger distances fall back to the tree.
+func (s *editScanner) relativeArray(parts []pathPart, depth int) bool {
+	var tail [16]struct{ comma, start, end int }
+	if parts[0].index < -len(tail) {
+		return false
+	}
+	distance := -parts[0].index
+	count := 0
+	for c := s.nextToken(); c != ']'; c = s.nextToken() {
+		span := &tail[count%distance]
+		span.comma = s.pos
+		if count > 0 {
+			if c != ',' {
+				return false
+			}
+			s.pos++
+			s.nextToken()
+		}
+		span.start = s.pos
+		if !s.scan(nil, depth) {
+			return false
+		}
+		span.end = s.pos
+		count++
+	}
+	s.pos++
+	if count < distance {
+		return s.remove
+	}
+	span := tail[count%distance]
+	if len(parts) == 1 {
+		s.start, s.end = span.start, span.end
+		if s.remove {
+			s.start = span.comma
+			if count == distance && count > 1 {
+				s.end = tail[1].comma + 1
+			}
+		}
+		return true
+	}
+	// Bound repeated work for deeply nested relative paths.
+	s.rescanned += span.end - span.start
+	if s.rescanned > len(s.data) {
+		return false
+	}
+	end := s.pos
+	s.pos = span.start
+	ok := s.scan(parts[1:], depth)
+	s.pos = end
+	return ok
 }
 
 func (s *editScanner) splice(values []any) ([]byte, error) {

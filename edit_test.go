@@ -95,6 +95,8 @@ func TestValid(t *testing.T) {
 func FuzzEditAgainstTree(f *testing.F) {
 	f.Add(`{"a":[1,2],"b":true}`, "a[0]")
 	f.Add(`{"a":[1,2],"b":true}`, "a[-1]")
+	f.Add(`[ 1 , 2 ]`, "[-2]")
+	f.Add(`[{"a":[1,2]}]`, "[-1].a[-2]")
 	f.Add(` { "a" : "x y", "a": [] } `, "a")
 	f.Add(`[1,2,]`, "[1]")
 	f.Add(`{"a":1,"b":"\u0061"}`, "a")
@@ -163,6 +165,10 @@ func TestOneShotEdits(t *testing.T) {
 		{"pop only", `[1]`, "[-1]", true, nil, `[]`, nil},
 		{"pop empty", `[]`, "[-1]", true, nil, `[]`, nil},
 		{"penultimate", `[1,2,3]`, "[-2]", true, nil, `[1,3]`, nil},
+		{"relative first", `[ 1 , 2 ]`, "[-2]", true, nil, `[2]`, nil},
+		{"relative wrapped", `[1,2,3,4,5]`, "[-2]", false, 9, `[1,2,3,9,5]`, nil},
+		{"relative outside", `[1]`, "[-2]", true, nil, `[1]`, nil},
+		{"relative child", `[{"a":1},{"a":2}]`, "[-2].a", true, nil, `[{},{"a":2}]`, nil},
 		{"set last", `[1,2,3]`, "[-1]", false, 4, `[1,2,4]`, nil},
 		{"nested negative", `[{"a":1}]`, "[-1].a", false, 2, `[{"a":2}]`, nil},
 		{"negative empty", `[]`, "[-1]", false, 1, "", ErrIndexOutOfRange},
