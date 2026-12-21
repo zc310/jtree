@@ -440,6 +440,29 @@ JSON 数字以 `json.Number` 保存，解析时不会先转成 `float64`。`Numb
 - 请通过 `*Value` 传递，不要按值复制 `Value`。并发修改，或者同时读取和修改
   同一棵树时，需要由调用方同步。
 
+## 流式读取
+
+`DecodeArray` 从 `io.Reader` 逐项读取一个顶层数组，结束后只允许空白。
+`DecodeEach` 按 `encoding/json.Decoder` 的规则连续读取 JSON 值，适用于
+JSON Lines 和多行 JSON。它不强制每行一个值；空输入或全空白输入会成功结束。
+两者都只需缓冲当前值及预读数据，单个值仍需完整放入内存。
+
+```go
+var parser jtree.Parser
+err := parser.DecodeArray(reader, func(index int, item *jtree.Value) error {
+    fmt.Println(index, item.GetInt("id"))
+    return nil
+})
+```
+
+回调按输入顺序执行，下标从 0 开始。返回错误会立即停止并原样返回该错误。
+解码器可能预读后续数据，停止后不能依赖底层 reader 的位置。后续输入有误时，
+先前回调的操作不会回滚。
+
+包级 `jtree.DecodeArray` 和 `jtree.DecodeEach` 为每个值创建独立的树，可直接
+保存节点。`Parser` 方法会复用存储，需要保留的节点请在回调内调用 `Clone()`。
+回调期间不要用同一个 `Parser` 解析其他数据。
+
 ## 复用解析器
 
 批量处理 JSON 时，可以让同一个 `Parser` 复用节点、对象字段和数组空间。零值可直接使用。

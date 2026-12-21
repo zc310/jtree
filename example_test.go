@@ -2,6 +2,7 @@ package jtree_test
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/zc310/jtree"
 )
@@ -121,6 +122,35 @@ func ExampleCompilePaths() {
 	// Output:
 	// 1 20
 	// 2 30
+}
+
+func ExampleDecodeArray() {
+	input := strings.NewReader(`[{"id":10},{"id":20}]`)
+	var parser jtree.Parser
+	err := parser.DecodeArray(input, func(i int, item *jtree.Value) error {
+		fmt.Println(i, item.GetInt("id"))
+		return nil
+	})
+	if err != nil {
+		panic(err)
+	}
+	// Output:
+	// 0 10
+	// 1 20
+}
+
+func ExampleDecodeEach() {
+	input := strings.NewReader("{\"id\":10}\n{\"id\":20}\n")
+	var rows []*jtree.Value
+	err := jtree.DecodeEach(input, func(_ int, row *jtree.Value) error {
+		rows = append(rows, row)
+		return nil
+	})
+	if err != nil {
+		panic(err)
+	}
+	fmt.Println(rows[0].GetInt("id"), rows[1].GetInt("id"))
+	// Output: 10 20
 }
 
 func ExampleDiff() {

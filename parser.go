@@ -27,7 +27,11 @@ func parseJSON(data string) (*Value, error) {
 }
 
 func (p *jsonParser) parse() (*Value, error) {
-	value, err := p.parseValue(0)
+	return p.parseAtDepth(0)
+}
+
+func (p *jsonParser) parseAtDepth(depth int) (*Value, error) {
+	value, err := p.parseValue(depth)
 	if err != nil {
 		return nil, err
 	}

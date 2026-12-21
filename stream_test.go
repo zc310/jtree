@@ -1,0 +1,170 @@
+package jtree
+
+import (
+	"errors"
+	"io"
+	"strings"
+	"testing"
+	"testing/iotest"
+)
+
+func TestDecodeStream(t *testing.T) {
+	const items = `{"id":"one"},null,1e1000,["a,b"],true`
+	for _, tc := range []struct {
+		array bool
+		input string
+	}{
+		{true, " \n[" + items + "] \t"},
+		{false, "{\n\"id\":\"one\"}\r\nnull 1e1000\n[\"a,b\"] true"},
+	} {
+		for _, reuse := range []bool{false, true} {
+			var p Parser
+			decode := DecodeEach
+			if tc.array {
+				decode = DecodeArray
+			}
+			if reuse {
+				decode = p.DecodeEach
+				if tc.array {
+					decode = p.DecodeArray
+				}
+			}
+			var saved []*Value
+			err := decode(iotest.OneByteReader(strings.NewReader(tc.input)), func(i int, v *Value) error {
+				if i != len(saved) {
+					t.Fatalf("unexpected index %d", i)
+				}
+				if reuse {
+					v = v.Clone()
+				}
+				saved = append(saved, v)
+				return nil
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			var got []string
+			for _, v := range saved {
+				b, err := v.MarshalJSON()
+				if err != nil {
+					t.Fatal(err)
+				}
+				got = append(got, string(b))
+			}
+			if strings.Join(got, ",") != items {
+				t.Fatalf("array=%v reuse=%v: %q", tc.array, reuse, got)
+			}
+		}
+	}
+}
+
+func TestStreamErrors(t *testing.T) {
+	noop := func(int, *Value) error { return nil }
+	for _, input := range []string{"", "[", "[1", "[1,", "[1,]", "[1 2]", "[] []", "[] garbage", "[}", "[1, bad]"} {
+		if err := DecodeArray(strings.NewReader(input), noop); err == nil {
+			t.Errorf("accepted %q", input)
+		}
+	}
+	if err := DecodeArray(strings.NewReader(`{}`), noop); !errors.Is(err, ErrTypeMismatch) {
+		t.Fatal(err)
+	}
+	if DecodeEach(nil, noop) == nil || DecodeArray(strings.NewReader("[]"), nil) == nil {
+		t.Fatal("accepted nil argument")
+	}
+	stop := errors.New("stop")
+	fail := func(int, *Value) error { return stop }
+	if DecodeEach(strings.NewReader(" \n"), fail) != nil || DecodeArray(strings.NewReader("[]"), fail) != nil {
+		t.Fatal("empty stream should not visit any values")
+	}
+	if err := DecodeArray(strings.NewReader(`[1,broken`), fail); err != stop {
+		t.Fatalf("callback error: %v", err)
+	}
+	for _, decode := range []func(io.Reader, func(int, *Value) error) error{DecodeEach, DecodeArray} {
+		if err := decode(iotest.ErrReader(stop), noop); !errors.Is(err, stop) {
+			t.Fatalf("read error: %v", err)
+		}
+	}
+	count := 0
+	err := DecodeEach(strings.NewReader("{}\n[]\n{"), func(int, *Value) error {
+		count++
+		return nil
+	})
+	if count != 2 || err == nil {
+		t.Fatalf("visited %d values, error %v", count, err)
+	}
+}
+
+func TestStreamLargeElement(t *testing.T) {
+	text := strings.Repeat("x", 128<<10)
+	err := DecodeArray(strings.NewReader(`["`+text+`"]`), func(_ int, v *Value) error {
+		got, err := v.String()
+		if err != nil || got != text {
+			t.Fatalf("string length %d, error %v", len(got), err)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func BenchmarkDecodeArray(b *testing.B) {
+	const row = `{"id":123,"name":"Alice","active":true}`
+	input := "[" + strings.Repeat(row+",", 999) + row + "]"
+	for _, mode := range []string{"Independent", "Reuse"} {
+		b.Run(mode, func(b *testing.B) {
+			var p Parser
+			decode := DecodeArray
+			if mode == "Reuse" {
+				decode = p.DecodeArray
+			}
+			total := 0
+			visit := func(_ int, row *Value) error {
+				total += row.GetInt("id")
+				return nil
+			}
+			b.ReportAllocs()
+			b.SetBytes(int64(len(input)))
+			for i := 0; i < b.N; i++ {
+				total = 0
+				if err := decode(strings.NewReader(input), visit); err != nil || total != 123000 {
+					b.Fatalf("sum=%d, error=%v", total, err)
+				}
+			}
+		})
+	}
+}
+
+func FuzzDecodeArray(f *testing.F) {
+	f.Add(`[1,null,{"a":"b"},[2]]`)
+	f.Add(`[] {}`)
+	f.Add(`[1,]`)
+	f.Fuzz(func(t *testing.T, input string) {
+		tree, err := Parse(input)
+		valid := err == nil && tree.Kind() == KindArray
+		count := 0
+		err = DecodeArray(strings.NewReader(input), func(i int, v *Value) error {
+			if valid {
+				want, ok, e := tree.At(i)
+				if !ok || e != nil {
+					t.Fatal(i, e)
+				}
+				a, _ := want.MarshalJSON()
+				b, _ := v.MarshalJSON()
+				if string(a) != string(b) {
+					t.Fatalf("element %d: %s vs %s", i, a, b)
+				}
+			}
+			count++
+			return nil
+		})
+		if valid != (err == nil) {
+			t.Fatalf("valid=%v, error %v", valid, err)
+		}
+		if valid {
+			if n, _ := tree.Len(); n != count {
+				t.Fatalf("got %d elements, want %d", count, n)
+			}
+		}
+	})
+}
