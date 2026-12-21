@@ -28,6 +28,13 @@ func TestApplyPatch(t *testing.T) {
 		if err != nil || got != tc.want {
 			t.Errorf("%s on %s: %s, %v; want %s", tc.patch, tc.input, got, err, tc.want)
 		}
+		compiled, err := CompilePatch(tc.patch)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if result, err := compiled.Apply(tc.input); err != nil || result != tc.want {
+			t.Errorf("compiled %s: %s, %v; want %s", tc.patch, result, err, tc.want)
+		}
 		data, patch := []byte(tc.input), []byte(tc.patch)
 		out, err := ApplyPatchBytes(data, patch)
 		if err != nil || string(data) != tc.input || string(patch) != tc.patch {
@@ -93,6 +100,9 @@ func TestInvalidPatch(t *testing.T) {
 	}
 	budget := 1
 	op := patchOperation{op: "copy", from: "", path: "/x"}
+	if err := op.compile(); err != nil {
+		t.Fatal(err)
+	}
 	if err := op.apply(NewObject(), &budget); !errors.Is(err, ErrPatchLimit) {
 		t.Fatal(err)
 	}

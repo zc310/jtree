@@ -47,6 +47,12 @@ func applyPatchJSON(text, patch string) ([]byte, error) {
 // ApplyPatch applies an encoded JSON Patch to a private copy of v. On error
 // v is unchanged. On success reacquire any previously held child pointers.
 func (v *Value) ApplyPatch(patch string) error {
+	return applyPatchTree(v, func(work *Value) error {
+		return runPatch(work, patch)
+	})
+}
+
+func applyPatchTree(v *Value, apply func(*Value) error) error {
 	if v == nil {
 		return ErrNilValue
 	}
@@ -54,7 +60,7 @@ func (v *Value) ApplyPatch(patch string) error {
 		return err
 	}
 	work := v.Clone()
-	if err := runPatch(work, patch); err != nil {
+	if err := apply(work); err != nil {
 		return err
 	}
 	*v = *work
@@ -64,7 +70,10 @@ func (v *Value) ApplyPatch(patch string) error {
 type patchOperation struct {
 	op, path, from string
 	value          *Value
+	dst, src       Pointer
 }
+
+const patchCopyBudget = 16 << 20
 
 // Decode operation members explicitly: names are case-sensitive, an absent
 // value differs from null, and duplicate control members are ambiguous.
@@ -130,6 +139,13 @@ func readOperation(dec *json.Decoder) (patchOperation, error) {
 }
 
 func runPatch(root *Value, patch string) error {
+	budget := patchCopyBudget
+	return decodePatch(patch, func(op patchOperation) error {
+		return op.apply(root, &budget)
+	})
+}
+
+func decodePatch(patch string, visit func(patchOperation) error) error {
 	dec := json.NewDecoder(strings.NewReader(patch))
 	dec.UseNumber()
 	first, err := dec.Token()
@@ -139,14 +155,16 @@ func runPatch(root *Value, patch string) error {
 	if first != json.Delim('[') {
 		return fmt.Errorf("%w: expected JSON patch array", ErrTypeMismatch)
 	}
-	budget := 16 << 20
 	for i := 0; dec.More(); i++ {
 		op, err := readOperation(dec)
 		if err == nil {
-			err = op.apply(root, &budget)
+			err = op.compile()
+		}
+		if err == nil {
+			err = visit(op)
 		}
 		if err != nil {
-			return fmt.Errorf("jtree: patch operation %d (%s %q): %w", i+1, op.op, op.path, err)
+			return op.wrapError(i, err)
 		}
 	}
 	if _, err := dec.Token(); err != nil {
@@ -158,14 +176,35 @@ func runPatch(root *Value, patch string) error {
 	return nil
 }
 
-func (op patchOperation) apply(root *Value, budget *int) error {
+func (op patchOperation) wrapError(i int, err error) error {
+	return fmt.Errorf("jtree: patch operation %d (%s %q): %w", i+1, op.op, op.path, err)
+}
+
+func (op *patchOperation) compile() error {
 	dst, err := CompilePointer(op.path)
 	if err != nil {
 		return err
 	}
+	op.dst = dst
+	if op.op == "remove" && op.path == "" {
+		return fmt.Errorf("%w: cannot remove document root", ErrInvalidPath)
+	}
+	if op.op == "copy" || op.op == "move" {
+		op.src, err = CompilePointer(op.from)
+		if err != nil {
+			return fmt.Errorf("from: %w", err)
+		}
+		if op.op == "move" && strings.HasPrefix(op.path, op.from+"/") {
+			return fmt.Errorf("%w: cannot move into a descendant", ErrInvalidPath)
+		}
+	}
+	return nil
+}
+
+func (op patchOperation) apply(root *Value, budget *int) error {
 	switch op.op {
 	case "test":
-		got, found, err := dst.Get(root)
+		got, found, err := op.dst.Get(root)
 		if err != nil {
 			return err
 		}
@@ -174,11 +213,7 @@ func (op patchOperation) apply(root *Value, budget *int) error {
 		}
 		return nil
 	case "move", "copy":
-		src, err := CompilePointer(op.from)
-		if err != nil {
-			return err
-		}
-		item, found, err := src.Get(root)
+		item, found, err := op.src.Get(root)
 		if err != nil {
 			return err
 		}
@@ -189,10 +224,7 @@ func (op patchOperation) apply(root *Value, budget *int) error {
 			if op.path == op.from {
 				return nil
 			}
-			if strings.HasPrefix(op.path, op.from+"/") {
-				return fmt.Errorf("%w: cannot move into a descendant", ErrInvalidPath)
-			}
-			if err := src.patchWrite(root, "remove", nil); err != nil {
+			if err := op.src.patchWrite(root, "remove", nil); err != nil {
 				return err
 			}
 		} else {
@@ -206,9 +238,9 @@ func (op patchOperation) apply(root *Value, budget *int) error {
 			*budget -= len(encoded)
 			item = item.Clone()
 		}
-		return dst.patchWrite(root, "add", item)
+		return op.dst.patchWrite(root, "add", item)
 	}
-	return dst.patchWrite(root, op.op, op.value)
+	return op.dst.patchWrite(root, op.op, op.value)
 }
 
 func (p Pointer) patchWrite(root *Value, op string, item *Value) error {

@@ -300,6 +300,26 @@ func ExampleCreatePatch() {
 	// {"items":[1,2,3],"note":null}
 }
 
+func ExampleCompilePatch() {
+	patch, err := jtree.CompilePatch(`[
+		{"op":"test","path":"/version","value":1},
+		{"op":"replace","path":"/version","value":2}
+	]`)
+	if err != nil {
+		panic(err)
+	}
+	for _, doc := range []string{`{"id":10,"version":1}`, `{"id":20,"version":1}`} {
+		out, err := patch.Apply(doc)
+		if err != nil {
+			panic(err)
+		}
+		fmt.Println(out)
+	}
+	// Output:
+	// {"id":10,"version":2}
+	// {"id":20,"version":2}
+}
+
 func ExampleApplyPatch() {
 	result, err := jtree.ApplyPatch(`{"version":1,"tags":["go"]}`, `[
 		{"op":"test","path":"/version","value":1},

@@ -434,6 +434,34 @@ result, err := jtree.ApplyPatch(`{"version":1,"tags":["go"]}`, `[
 字符串，先在副本上执行，全部成功后替换原树；成功后请重新获取子节点引用。
 需要将字段设为 `null` 时，可用 `add` 或 `replace` 显式写入 `null`。
 
+### 重复应用同一份补丁
+
+多份文档使用相同补丁时，`CompilePatch` 或 `CompilePatchBytes` 可以一次解析
+操作、JSON Pointer 和补丁值。编译时检查操作格式和指针语法；路径是否存在、
+数组下标是否合法、`test` 是否通过等检查在每次应用时执行。
+
+```go
+patch, err := jtree.CompilePatch(`[
+    {"op":"test","path":"/version","value":1},
+    {"op":"replace","path":"/version","value":2}
+]`)
+if err != nil {
+    return err
+}
+for _, data := range documents {
+    out, err := patch.ApplyBytes(data)
+    if err != nil {
+        return err
+    }
+    fmt.Println(string(out))
+}
+```
+
+`patch.Apply(text)` 返回字符串，`patch.ApplyBytes(data)` 返回独立的字节切片。
+`patch.ApplyTo(obj)` 全部成功后才替换原树，成功后需要重新获取子节点引用。
+`Patch` 零值等价于 `[]`。多个协程可以共享编译结果，各自操作独立的文档；
+每次调用单独计算 `copy` 额度。`CompilePatchBytes` 返回后可以复用输入缓冲区。
+
 ### 生成 JSON Patch
 
 `CreatePatch(before, after)` 生成可交给 `ApplyPatch` 的 RFC 6902 操作数组。
