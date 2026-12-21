@@ -5,6 +5,33 @@ import (
 	"testing"
 )
 
+func BenchmarkInsert(b *testing.B) {
+	data := []byte("[" + strings.Repeat("123,", 3000) + "456]")
+	for _, mode := range []string{"InsertBytes", "TreeInsert"} {
+		b.Run(mode, func(b *testing.B) {
+			b.ReportAllocs()
+			for i := 0; i < b.N; i++ {
+				var out []byte
+				var err error
+				if mode == "InsertBytes" {
+					out, err = InsertBytes(data, "[1500]", 42)
+				} else {
+					v, e := ParseBytes(data)
+					if e != nil {
+						b.Fatal(e)
+					}
+					if err = v.Insert("[1500]", 42); err == nil {
+						out, err = v.MarshalTo(nil)
+					}
+				}
+				if err != nil || len(out) != len(data)+3 {
+					b.Fatalf("length %d, error %v", len(out), err)
+				}
+			}
+		})
+	}
+}
+
 func BenchmarkEdit(b *testing.B) {
 	for _, tc := range []struct{ name, input string }{
 		{"small", `{"user":{"id":1},"ok":true}`},

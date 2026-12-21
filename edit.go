@@ -39,7 +39,20 @@ const (
 	editSet editOp = iota + 1
 	editDelete
 	editAppend
+	editInsert
 )
+
+// Insert inserts values before the array index at the end of path and
+// returns compact JSON. See [Value.Insert] for indexing rules.
+func Insert(text, path string, values ...any) (string, error) {
+	out, err := editJSON(text, path, editInsert, values...)
+	return string(out), err
+}
+
+// InsertBytes is like [Insert] but returns an independent slice or nil on error.
+func InsertBytes(data []byte, path string, values ...any) ([]byte, error) {
+	return editJSON(editInput(data, values...), path, editInsert, values...)
+}
 
 // Append adds values to the array at path and returns compact JSON.
 // An empty path selects the root array. Missing arrays are created using
@@ -61,6 +74,11 @@ func editJSON(text, path string, op editOp, values ...any) ([]byte, error) {
 		return nil, err
 	}
 	compiled := Path{parts: parts}
+	if op == editInsert {
+		if err := compiled.checkInsert(); err != nil {
+			return nil, err
+		}
+	}
 	if op == editAppend {
 		parts = append(parts, pathPart{isIndex: true, appendAtEnd: true})
 	}
@@ -69,7 +87,13 @@ func editJSON(text, path string, op editOp, values ...any) ([]byte, error) {
 		s.end = len(text)
 	}
 	if !(s.remove && len(parts) == 0) && s.scan(parts, 0) && s.nextToken() == 0 && s.pos == len(text) {
-		return s.splice(values)
+		// Inserting before an existing element keeps its original bytes.
+		// At the array end the scanner already selected an empty span.
+		before := op == editInsert && s.start < s.end
+		if before {
+			s.end = s.start
+		}
+		return s.splice(values, before)
 	}
 	// Preserve tree semantics and diagnostics for ambiguous keys, missing
 	// intermediate containers, type mismatches and invalid documents.
@@ -85,6 +109,8 @@ func editJSON(text, path string, op editOp, values ...any) ([]byte, error) {
 
 func applyEdit(v *Value, path Path, op editOp, values []any) error {
 	switch op {
+	case editInsert:
+		return path.Insert(v, values...)
 	case editAppend:
 		return path.Append(v, values...)
 	case editDelete:
@@ -305,7 +331,7 @@ func (s *editScanner) relativeArray(parts []pathPart, depth int) bool {
 	return ok
 }
 
-func (s *editScanner) splice(values []any) ([]byte, error) {
+func (s *editScanner) splice(values []any, before bool) ([]byte, error) {
 	size := len(s.data) - (s.end - s.start)
 	if !s.remove {
 		size += 24
@@ -345,6 +371,9 @@ func (s *editScanner) splice(values []any) ([]byte, error) {
 				return nil, err
 			}
 		}
+	}
+	if before && len(values) > 0 {
+		out = append(out, ',')
 	}
 	out = append(out, s.data[s.end:]...)
 	if s.spaced {

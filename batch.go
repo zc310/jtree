@@ -30,6 +30,11 @@ func WithAppend(path string, values ...any) Change {
 	return Change{editAppend, path, append([]any(nil), values...)}
 }
 
+// WithInsert inserts values before the array index selected by path.
+func WithInsert(path string, values ...any) Change {
+	return Change{editInsert, path, append([]any(nil), values...)}
+}
+
 // Edit parses text once, applies changes in order, and returns compact JSON.
 // Each change sees all earlier changes. Errors return an empty string.
 func Edit(text string, changes ...Change) (string, error) {

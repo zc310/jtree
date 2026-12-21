@@ -136,6 +136,15 @@ func ExampleEdit() {
 	// Output: {"items":[1,2,4]}
 }
 
+func ExampleInsert() {
+	text, err := jtree.Insert(`{"items":[1,4]}`, "items[-1]", 2, 3)
+	if err != nil {
+		panic(err)
+	}
+	fmt.Println(text)
+	// Output: {"items":[1,2,3,4]}
+}
+
 func ExampleAppend() {
 	text, err := jtree.Append(`{}`, "items", "pen", "book")
 	if err != nil {

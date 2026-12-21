@@ -53,6 +53,45 @@ func (p Path) Get(v *Value) (*Value, bool, error) {
 // Append adds values to the array at p, creating it if missing. All values
 // are converted before modifying the array.
 func (p Path) Append(v *Value, values ...any) error {
+	return p.insertAt(v, pathPart{isIndex: true, appendAtEnd: true}, values)
+}
+
+// Insert inserts values before the array element selected by path, shifting
+// later elements right. An index equal to the array length appends. Negative
+// indexes count from the end. Missing arrays can be created at index zero.
+func (v *Value) Insert(path string, values ...any) error {
+	if v == nil {
+		return ErrNilValue
+	}
+	var inline [8]pathPart
+	parts, err := parsePath(path, inline[:0])
+	if err != nil {
+		return err
+	}
+	return Path{parts: parts}.Insert(v, values...)
+}
+
+func (p Path) checkInsert() error {
+	if len(p.parts) == 0 || !p.parts[len(p.parts)-1].isIndex {
+		return fmt.Errorf("%w: insert path must end with an array index", ErrInvalidPath)
+	}
+	return nil
+}
+
+// Insert applies [Value.Insert] using a compiled path.
+func (p Path) Insert(v *Value, values ...any) error {
+	if v == nil {
+		return ErrNilValue
+	}
+	if err := p.checkInsert(); err != nil {
+		return err
+	}
+	last := len(p.parts) - 1
+	parent := Path{parts: p.parts[:last]}
+	return parent.insertAt(v, p.parts[last], values)
+}
+
+func (p Path) insertAt(v *Value, position pathPart, values []any) error {
 	// Reject an incompatible target before invoking user marshalers.
 	if arr, found, err := p.Get(v); err != nil {
 		return err
@@ -74,6 +113,9 @@ func (p Path) Append(v *Value, values ...any) error {
 		return err
 	}
 	if !found {
+		if position.index != 0 {
+			return fmt.Errorf("%w: index %d, length 0", ErrIndexOutOfRange, position.index)
+		}
 		arr = NewArray()
 		arr.data = items
 		return p.setItem(v, arr)
@@ -81,8 +123,21 @@ func (p Path) Append(v *Value, values ...any) error {
 	if err := arr.require(KindArray); err != nil {
 		return err
 	}
-	if len(items) != 0 {
-		arr.data = append(arr.data.([]*Value), items...)
+	data := arr.data.([]*Value)
+	index := len(data)
+	if !position.appendAtEnd {
+		index = pathIndex(position.index, len(data))
+		if index < 0 || index > len(data) {
+			return fmt.Errorf("%w: index %d, length %d", ErrIndexOutOfRange, position.index, len(data))
+		}
+	}
+	if len(items) > 0 {
+		expanded := append(data, items...)
+		if index < len(data) {
+			copy(expanded[index+len(items):], expanded[index:len(data)])
+			copy(expanded[index:], items)
+		}
+		arr.data = expanded
 	}
 	return nil
 }

@@ -217,7 +217,7 @@ for _, item := range obj.GetArray("items") {
 ### 预编译路径
 
 反复访问同一条路径时，可以用 `CompilePath` 解析一次，复用返回的 `Path`。
-它支持 `Get`、`Set`、`Delete` 和 `Append`。负数索引按每次操作时的数组长度
+它支持 `Get`、`Set`、`Delete`、`Insert` 和 `Append`。负数索引按每次操作时的数组长度
 计算。`Path` 的零值表示根路径。同一个 `Path` 可以跨协程共享；并发修改
 同一棵树仍需自行同步。
 
@@ -291,6 +291,17 @@ fmt.Println(text, string(data))
 ```go
 text, err := jtree.Append(`{"items":[1]}`, "items", 2, 3) // {"items":[1,2,3]}
 ```
+
+`Insert` 和 `InsertBytes` 的路径必须以数组下标结尾。新值依次插入该位置，
+原元素和后续元素向右移动。`[-1]` 表示在最后一个元素之前插入；下标等于
+数组长度时追加，不能跳过元素。缺失的数组可以通过 `[0]` 创建。
+不传值时仍会校验位置，缺失的数组仍会创建。
+
+```go
+text, err := jtree.Insert(`{"items":[1,4]}`, "items[-1]", 2, 3) // {"items":[1,2,3,4]}
+```
+
+树操作使用 `obj.Insert("items[1]", 2, 3)`，批量修改使用 `jtree.WithInsert("items[1]", 2, 3)`。
 
 输出不保证保留原始空白、字段顺序或转义形式。字节版本不会修改输入，返回的
 切片与输入相互独立。出错时，函数返回错误，字符串结果为 `""`，字节结果为 `nil`。
