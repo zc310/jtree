@@ -18,6 +18,28 @@ var (
 	benchmarkBytes     []byte
 )
 
+func BenchmarkQuickLarge(b *testing.B) {
+	data := benchmarkDocument(b, 10000)
+	for _, tc := range []struct {
+		name string
+		keys []string
+		want string
+	}{
+		{"First", []string{"items", "0", "name"}, "item-0"},
+		{"Last", []string{"items", "9999", "name"}, "item-9999"},
+		{"Missing", []string{"missing"}, ""},
+	} {
+		b.Run(tc.name, func(b *testing.B) {
+			b.ReportAllocs()
+			for i := 0; i < b.N; i++ {
+				if got := jtree.GetBytes(data, tc.keys...); string(got) != tc.want {
+					b.Fatalf("got %q", got)
+				}
+			}
+		})
+	}
+}
+
 func benchmarkDocument(b *testing.B, count int) []byte {
 	b.Helper()
 	type item struct {
@@ -98,7 +120,7 @@ func BenchmarkParserReuse(b *testing.B) {
 			b.Run(tc.name+"/"+mode, func(b *testing.B) {
 				var p jtree.Parser
 				v, err := p.ParseBytes(tc.data)
-				if err != nil || v.GetStr(tc.text) == "" || v.GetInt64(tc.number) == 0 {
+				if err != nil || v.GetString(tc.text) == "" || v.GetInt64(tc.number) == 0 {
 					b.Fatalf("invalid benchmark input or path: %v", err)
 				}
 				b.ReportAllocs()
@@ -110,7 +132,7 @@ func BenchmarkParserReuse(b *testing.B) {
 					}
 					switch mode {
 					case "read":
-						benchmarkString = v.GetStr(tc.text)
+						benchmarkString = v.GetString(tc.text)
 						v.GetInt64(tc.number)
 						v.GetFloat(tc.number)
 					case "clone":

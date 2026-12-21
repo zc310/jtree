@@ -1,0 +1,329 @@
+package jtree
+
+import (
+	"bytes"
+	"encoding/json"
+	"math"
+	"strconv"
+	"unicode/utf8"
+)
+
+// GetRaw returns the first matching JSON value as a view of data, or nil.
+// Each key names a literal object member or a decimal array index. No keys
+// selects the root. Assumes valid JSON and stops at the match. Invalid input
+// may return malformed tokens; use ParseBytes for validation.
+func GetRaw(data []byte, keys ...string) []byte {
+	s := quickScanner{data: data}
+	if !s.scan(keys, 0) {
+		return nil
+	}
+	return data[s.start:s.pos:s.pos]
+}
+
+// Exists reports whether the path exists, including JSON null.
+func Exists(data []byte, keys ...string) bool {
+	return GetRaw(data, keys...) != nil
+}
+
+// GetBytes returns decoded string bytes or the text of a number or boolean.
+// The result may alias data. Missing, null and composite values return nil.
+func GetBytes(data []byte, keys ...string) []byte {
+	raw := GetRaw(data, keys...)
+	if len(raw) == 0 {
+		return nil
+	}
+	switch raw[0] {
+	case '"':
+		return quickUnquote(raw)
+	case 'n', '[', '{':
+		return nil
+	}
+	return raw
+}
+
+func quickUnquote(raw []byte) []byte {
+	b := raw[1 : len(raw)-1 : len(raw)-1]
+	if bytes.IndexByte(b, '\\') < 0 && utf8.Valid(b) {
+		return b
+	}
+	var text string
+	if json.Unmarshal(raw, &text) != nil {
+		return nil
+	}
+	return []byte(text)
+}
+
+// GetString returns an independent string with the same conversions as GetBytes.
+func GetString(data []byte, keys ...string) string {
+	return string(GetBytes(data, keys...))
+}
+
+func quickNumber(data []byte, keys []string) []byte {
+	raw := GetRaw(data, keys...)
+	if len(raw) == 0 {
+		return nil
+	}
+	switch raw[0] {
+	case 't':
+		return []byte("1")
+	case 'f':
+		return []byte("0")
+	case '"':
+		return quickUnquote(raw)
+	case 'n', '[', '{':
+		return nil
+	}
+	return raw
+}
+
+// GetInt reads a decimal integer, numeric string or boolean, returning zero on failure.
+func GetInt(data []byte, keys ...string) int {
+	n, err := strconv.Atoi(string(quickNumber(data, keys)))
+	if err != nil {
+		return 0
+	}
+	return n
+}
+
+// GetInt64 is like GetInt with a fixed 64-bit range.
+func GetInt64(data []byte, keys ...string) int64 {
+	n, err := strconv.ParseInt(string(quickNumber(data, keys)), 10, 64)
+	if err != nil {
+		return 0
+	}
+	return n
+}
+
+// GetFloat reads a finite number, numeric string or boolean, returning zero on failure.
+func GetFloat(data []byte, keys ...string) float64 {
+	n, err := strconv.ParseFloat(string(quickNumber(data, keys)), 64)
+	if err != nil || math.IsNaN(n) || math.IsInf(n, 0) {
+		return 0
+	}
+	return n
+}
+
+// GetBool accepts booleans, strconv.ParseBool strings and nonzero finite numbers.
+func GetBool(data []byte, keys ...string) bool {
+	b := GetBytes(data, keys...)
+	if len(b) == 0 {
+		return false
+	}
+	switch b[0] {
+	case 't', 'T', 'f', 'F':
+		v, _ := strconv.ParseBool(string(b))
+		return v
+	}
+	n, err := strconv.ParseFloat(string(b), 64)
+	return err == nil && n != 0 && !math.IsNaN(n) && !math.IsInf(n, 0)
+}
+
+type quickScanner struct {
+	data       []byte
+	start, pos int
+}
+
+func (s *quickScanner) next() byte {
+	i := s.pos
+	for i < len(s.data) && s.data[i] <= ' ' {
+		i++
+	}
+	s.pos = i
+	if i < len(s.data) {
+		return s.data[i]
+	}
+	return 0
+}
+
+func (s *quickScanner) quoted() []byte {
+	start := s.pos
+	end := quickQuoteEnd(s.data, start+1)
+	if end < 0 {
+		return nil
+	}
+	s.pos = end + 1
+	return s.data[start:s.pos]
+}
+
+// IndexByte can search long strings in blocks. A quote ends the string
+// only when preceded by an even number of consecutive backslashes.
+func quickQuoteEnd(data []byte, from int) int {
+	for {
+		n := bytes.IndexByte(data[from:], '"')
+		if n < 0 {
+			return -1
+		}
+		i := from + n
+		j := i
+		for j > 0 && data[j-1] == '\\' {
+			j--
+		}
+		if (i-j)%2 == 0 {
+			return i
+		}
+		from = i + 1
+	}
+}
+
+// Compare ordinary ASCII keys directly during the first scan.
+func (s *quickScanner) matchKey(key string) bool {
+	start := s.pos + 1
+	i := start
+	for i < len(s.data) && plainStringByte[s.data[i]] {
+		i++
+	}
+	if i < len(s.data) && s.data[i] == '"' {
+		s.pos = i + 1
+		return string(s.data[start:i]) == key
+	}
+	raw := s.quoted()
+	if raw == nil {
+		return false
+	}
+	b := quickUnquote(raw)
+	return b != nil && string(b) == key
+}
+
+var quickStructural = [256]bool{'"': true, '[': true, ']': true, '{': true, '}': true}
+
+// Skip a sibling container without visiting its members. Only unquoted
+// delimiters affect nesting; escaped quotes stay inside their string.
+func (s *quickScanner) skipContainer(depth int) bool {
+	if len(s.data)-s.pos >= 128 {
+		return s.skipBlocks(depth)
+	}
+	return s.skipScalar(s.pos+1, depth, depth+1)
+}
+
+func (s *quickScanner) skipScalar(from, depth, level int) bool {
+	data := s.data
+	for i := from; i < len(data); i++ {
+		c := data[i]
+		if !quickStructural[c] {
+			continue
+		}
+		switch c {
+		case '"':
+			i++
+			// Handle common short strings inline.
+			stop := minInt(len(data), i+16)
+			for i < stop && data[i] != '"' {
+				i++
+			}
+			if i < stop && data[i-1] != '\\' {
+				continue
+			}
+			i = quickQuoteEnd(data, i)
+			if i < 0 {
+				return false
+			}
+		case '[', '{':
+			level++
+			if level > jsonMaxNestingDepth {
+				return false
+			}
+		default:
+			level--
+			if level == depth {
+				s.pos = i + 1
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// The caller has already skipped whitespace and ruled out containers.
+func (s *quickScanner) skipPrimitive(c byte) bool {
+	if c == '"' {
+		return s.quoted() != nil
+	}
+	i := s.pos
+	for i < len(s.data) {
+		b := s.data[i]
+		if b <= ' ' || b == ',' || b == ']' || b == '}' {
+			break
+		}
+		i++
+	}
+	if i == s.pos {
+		return false
+	}
+	s.pos = i
+	return true
+}
+
+// Descend iteratively, consuming only the matched value and its predecessors.
+func (s *quickScanner) scan(keys []string, depth int) bool {
+descend:
+	c := s.next()
+	start := s.pos
+	if c != '{' && c != '[' {
+		s.start = start
+		return len(keys) == 0 && s.skipPrimitive(c)
+	}
+	if depth >= jsonMaxNestingDepth {
+		return false
+	}
+	end := byte('}')
+	index := -1
+	if c == '[' {
+		end = ']'
+		if len(keys) > 0 {
+			n, err := strconv.ParseUint(keys[0], 10, strconv.IntSize)
+			if err != nil || int(n) < 0 {
+				return false
+			}
+			index = int(n)
+		}
+	}
+	s.pos++
+	token := s.next()
+	if token != end {
+		for i := 0; ; i++ {
+			match := i == index
+			if c == '{' {
+				if token != '"' {
+					return false
+				}
+				if len(keys) > 0 {
+					match = s.matchKey(keys[0])
+				} else if s.quoted() == nil {
+					return false
+				}
+				if s.next() != ':' {
+					return false
+				}
+				s.pos++
+			}
+			if match {
+				keys = keys[1:]
+				depth++
+				goto descend
+			}
+			v := token
+			if c == '{' {
+				v = s.next()
+			}
+			if v == '[' || v == '{' {
+				if depth+1 >= jsonMaxNestingDepth || !s.skipContainer(depth+1) {
+					return false
+				}
+			} else if !s.skipPrimitive(v) {
+				return false
+			}
+			token = s.next()
+			if token == end {
+				break
+			}
+			if token != ',' {
+				return false
+			}
+			s.pos++
+			token = s.next()
+		}
+	}
+	s.pos++
+	s.start = start
+	return len(keys) == 0
+}

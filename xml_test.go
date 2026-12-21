@@ -52,7 +52,7 @@ func TestXMLReuse(t *testing.T) {
 		for i := range buf {
 			buf[i] = 'x'
 		}
-		name := v.GetStr("r.@id")
+		name := v.GetString("r.@id")
 		clone := v.Clone()
 		if name != "A" || v.GetInt("r.x[1]") != 2 {
 			t.Fatal("bad XML tree")
@@ -64,10 +64,10 @@ func TestXMLReuse(t *testing.T) {
 			t.Fatal("expected parse error")
 		}
 		other, err := p.DecodeXML(strings.NewReader(`<n>new</n>`))
-		if err != nil || other.GetStr("n") != "new" {
+		if err != nil || other.GetString("n") != "new" {
 			t.Fatalf("reuse: %v", err)
 		}
-		if name != "A" || clone.GetInt("r.x[1]") != 2 || clone.GetStr("r.@id") != name {
+		if name != "A" || clone.GetInt("r.x[1]") != 2 || clone.GetString("r.@id") != name {
 			t.Fatal("clone or scalar changed on reuse")
 		}
 	}

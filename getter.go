@@ -21,8 +21,8 @@ func (v *Value) GetFloat(path string, def ...float64) float64 {
 	return Get[float64](v, path, def...)
 }
 
-// GetStr reads a string at path, defaulting as described by Get.
-func (v *Value) GetStr(path string, def ...string) string {
+// GetString reads a string at path, defaulting as described by Get.
+func (v *Value) GetString(path string, def ...string) string {
 	return Get[string](v, path, def...)
 }
 

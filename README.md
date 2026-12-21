@@ -55,6 +55,23 @@ func main() {
 `encoding/json` 能够编码的 Go 值，包括结构体、map、切片和标量。
 `Value` 的零值表示 JSON null。
 
+## 直接从 JSON 字节取值
+
+```go
+data := []byte(`{"items":[{"id":"42","name":"Tom","active":1}]}`)
+name := jtree.GetString(data, "items", "0", "name") // "Tom"
+id := jtree.GetInt(data, "items", "0", "id")       // 42
+ok := jtree.GetBool(data, "items", "0", "active")  // true
+raw := jtree.GetRaw(data, "items", "0", "name")    // []byte(`"Tom"`)
+b := jtree.GetBytes(data, "items", "0", "name")     // []byte("Tom")
+```
+
+每个参数对应一层。对象按完整键名匹配（包括点和方括号），数组按十进制下标读取。不传键时读取根节点。重复键取第一次出现的值。快速取值假定输入为合法 JSON，命中即返回。非法输入可能使 `GetRaw` 返回无效片段、`Exists` 返回 true；需要校验时用 `ParseBytes`。
+
+包级函数支持标量转换，树节点方法仍严格区分类型。`GetInt`、`GetInt64` 接受十进制整数及其字符串，`GetFloat` 接受有限浮点数及其字符串；布尔值转为 1 或 0。`GetBool` 支持布尔字符串和数字，非零为真。`GetString`、`GetBytes` 解码字符串，数字和布尔值保留原文。字段缺失、null 或转换失败时返回零值。
+
+`Exists` 对 null 返回 true。`GetRaw` 返回原始 JSON 切片（包括 null），未找到时返回 nil。`GetBytes` 在无需解码时也共享输入内存；复用输入前请复制需要保留的字节。`GetString` 返回独立字符串。
+
 ## XML 转 JSON
 
 `jtree.ParseXML(text)`、`jtree.ParseXMLBytes(data)` 和 `jtree.DecodeXML(reader)`
@@ -70,7 +87,7 @@ v, err := jtree.ParseXML(`<user id="001">
 if err != nil {
     log.Fatal(err)
 }
-fmt.Println(v.GetInt("user.age"), v.GetStr("user.skill[1]")) // 28 Java
+fmt.Println(v.GetInt("user.age"), v.GetString("user.skill[1]")) // 28 Java
 data, err := v.MarshalJSON()
 if err != nil {
     log.Fatal(err)
@@ -110,7 +127,7 @@ fmt.Println(string(data)) // {"user":{"@id":"001","age":28,"skill":["Go","Java"]
 只需要结果时，可以用便捷方法或包级泛型函数：
 
 ```go
-name := obj.GetStr("user.name", "匿名")
+name := obj.GetString("user.name", "匿名")
 age := obj.GetInt("user.age", 18)
 id := obj.GetInt64("user.id")
 price := obj.GetFloat("items[0].price")
@@ -118,7 +135,7 @@ active := obj.GetBool("user.active", true)
 ids := jtree.Get[[]int](obj, "ids")
 users := jtree.Get[[]User](obj, "users")
 for _, item := range obj.GetArray("items") {
-    fmt.Println(item.GetStr("name"))
+    fmt.Println(item.GetString("name"))
 }
 ```
 
@@ -234,6 +251,13 @@ for _, data := range documents {
 如果接下来主要处理小文档，可以在用完大文档的结果后用 `p = jtree.Parser{}` 丢弃缓存。
 
 ## 性能测试
+
+快速取值在跳过无关对象和数组时，amd64 使用 SSE2，arm64 使用 NEON，其他架构使用纯 Go。可在目标机器上对比默认实现和纯 Go 实现：
+
+```sh
+go test -run '^$' -bench BenchmarkQuickLarge -benchmem -count 5
+go test -tags purego -run '^$' -bench BenchmarkQuickLarge -benchmem -count 5
+```
 
 运行以下命令可以查看本库在不同大小文档上的解析、读取及序列化表现：
 

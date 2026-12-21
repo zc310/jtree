@@ -241,9 +241,9 @@ func TestParserReuseParseBytes(t *testing.T) {
 		t.Fatal(err)
 	}
 	clone := v.Clone()
-	name := v.GetStr("name")
+	name := v.GetString("name")
 	if name != "first" {
-		t.Fatalf("GetStr(name) = %q", name)
+		t.Fatalf("GetString(name) = %q", name)
 	}
 	text, err := mustGet(t, v, "name").String()
 	if err != nil || text != "first" {
@@ -264,7 +264,7 @@ func TestParserReuseParseBytes(t *testing.T) {
 	for i := range input {
 		input[i] = 'x'
 	}
-	if got := v.GetStr("name"); got != "first" {
+	if got := v.GetString("name"); got != "first" {
 		t.Fatalf("caller buffer changed tree: %q", got)
 	}
 	// Overwrite the entire existing buffer, even though parsing fails.

@@ -11,7 +11,7 @@ func TestConvenienceGetters(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if v.GetInt("n") != 42 || v.GetInt64("n") != 42 || v.GetStr("s") != "42" ||
+	if v.GetInt("n") != 42 || v.GetInt64("n") != 42 || v.GetString("s") != "42" ||
 		v.GetFloat("f") != 1.5 || v.GetBool("b", true) || Get(v, "a[0].n", 7) != 0 {
 		t.Fatal("unexpected scalar result")
 	}
@@ -21,7 +21,7 @@ func TestConvenienceGetters(t *testing.T) {
 		}
 	}
 	if v.GetInt64("big", -1) != -1 || v.GetFloat("huge", -1) != -1 ||
-		(*Value)(nil).GetStr("", "fallback") != "fallback" || v.GetStr("n") != "" {
+		(*Value)(nil).GetString("", "fallback") != "fallback" || v.GetString("n") != "" {
 		t.Fatal("unexpected fallback")
 	}
 	a := v.GetArray("a")
