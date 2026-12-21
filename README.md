@@ -351,6 +351,36 @@ text, err := jtree.Edit(`{"items":[1],"secret":true}`,
 操作序号和路径，支持 `errors.Is`。失败时 `Edit` 返回空字符串，`EditBytes`
 返回 `nil`，不返回中间结果。自定义 `MarshalJSON` 的外部副作用无法撤销。
 
+## 比较 JSON
+
+`Diff(before, after)` 返回按顺序执行的 `[]jtree.Change`，可交给 `Edit` 或
+`EditBytes`。`DiffBytes` 接收两个字节切片；已有两棵树时，使用
+`before.Diff(after)`。修改列表可以重复使用，之后修改树或复用输入缓冲区
+不会影响结果。
+
+```go
+before := `{"items":[1],"old":true}`
+after := `{"items":[1,2],"old":false}`
+changes, err := jtree.Diff(before, after)
+if err != nil {
+    return err
+}
+for _, change := range changes {
+    fmt.Println(change.Operation(), change.Path())
+}
+// append items
+// set old
+text, err := jtree.Edit(before, changes...)
+```
+
+没有差异时 `len(changes) == 0`。比较忽略空白、对象字段顺序和等价的字符串
+转义，保留数字写法的差异（例如 `1` 和 `1.0`）。缺失字段和 `null` 有区别。
+数组按下标比较，新增的尾部元素会合并为一次追加，多余的元素从末尾依次删除。
+在数组开头插入元素可能产生多项修改，不保证操作数最少。
+
+修改列表使用本库的路径语法，不能直接作为 RFC 6902 JSON Patch 发送。
+应用时应使用生成差异时的源文档；`Edit` 不检查旧值是否匹配。
+
 ## 合并
 
 `Merge(value)` 将传入值合并到当前 `Value`。双方都是对象时，按字段递归合并；

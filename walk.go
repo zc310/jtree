@@ -1,9 +1,6 @@
 package jtree
 
-import (
-	"errors"
-	"strconv"
-)
+import "errors"
 
 var (
 	// SkipChildren tells [Value.Walk] to skip the current node's descendants.
@@ -61,9 +58,7 @@ func (w *walker) walk(v *Value) error {
 	switch data := v.data.(type) {
 	case []*Value:
 		for i, child := range data {
-			w.path = append(w.path[:base], '[')
-			w.path = strconv.AppendInt(w.path, int64(i), 10)
-			w.path = append(w.path, ']')
+			w.path = appendPathIndex(w.path[:base], i)
 			if err := w.walk(child); err != nil {
 				return err
 			}

@@ -123,6 +123,27 @@ func ExampleCompilePaths() {
 	// 2 30
 }
 
+func ExampleDiff() {
+	before := `{"items":[1],"old":true}`
+	after := `{"items":[1,2],"old":false}`
+	changes, err := jtree.Diff(before, after)
+	if err != nil {
+		panic(err)
+	}
+	for _, change := range changes {
+		fmt.Println(change.Operation(), change.Path())
+	}
+	text, err := jtree.Edit(before, changes...)
+	if err != nil {
+		panic(err)
+	}
+	fmt.Println(text)
+	// Output:
+	// append items
+	// set old
+	// {"items":[1,2],"old":false}
+}
+
 func ExampleEdit() {
 	text, err := jtree.Edit(`{"items":[1],"secret":true}`,
 		jtree.WithAppend("items", 2, 3),

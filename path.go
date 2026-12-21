@@ -14,6 +14,11 @@ type pathPart struct {
 	appendAtEnd bool
 }
 
+func appendPathIndex(path []byte, index int) []byte {
+	path = strconv.AppendInt(append(path, '['), int64(index), 10)
+	return append(path, ']')
+}
+
 // Path is an immutable, reusable JSON path. Its zero value selects the root.
 // A Path can be shared by goroutines; concurrent mutation of a Value still
 // requires synchronization.

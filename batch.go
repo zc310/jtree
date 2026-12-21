@@ -16,6 +16,27 @@ type Change struct {
 	values []any
 }
 
+// Path returns the path affected by the change. The empty path is the root.
+func (c Change) Path() string { return c.path }
+
+// Operation returns "set", "delete", "append", "insert", "rename", or
+// the empty string for an invalid change.
+func (c Change) Operation() string {
+	switch c.op {
+	case editSet:
+		return "set"
+	case editDelete:
+		return "delete"
+	case editAppend:
+		return "append"
+	case editInsert:
+		return "insert"
+	case editRename:
+		return "rename"
+	}
+	return ""
+}
+
 // WithSet assigns value at path using [Value.Set] rules.
 func WithSet(path string, value any) Change {
 	return Change{op: editSet, path: path, values: []any{value}}

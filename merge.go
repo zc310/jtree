@@ -14,7 +14,7 @@ func (v *Value) Merge(value any) error {
 	if err != nil {
 		return err
 	}
-	if err := validateMergeSource(source, make(map[*Value]bool)); err != nil {
+	if err := validateAcyclic(source, make(map[*Value]bool)); err != nil {
 		return err
 	}
 	if v.kind != KindObject || source.kind != KindObject {
@@ -25,9 +25,9 @@ func (v *Value) Merge(value any) error {
 	return nil
 }
 
-// validateMergeSource detects cycles before modifying the destination. A
+// validateAcyclic detects cycles in a value graph. A
 // completed node remains in the map so shared subtrees are visited only once.
-func validateMergeSource(v *Value, visited map[*Value]bool) error {
+func validateAcyclic(v *Value, visited map[*Value]bool) error {
 	if v == nil || (v.kind != KindObject && v.kind != KindArray) {
 		return nil
 	}
@@ -40,19 +40,19 @@ func validateMergeSource(v *Value, visited map[*Value]bool) error {
 	visited[v] = true
 	if v.kind == KindArray {
 		for _, child := range v.data.([]*Value) {
-			if err := validateMergeSource(child, visited); err != nil {
+			if err := validateAcyclic(child, visited); err != nil {
 				return err
 			}
 		}
 	} else if f, ok := v.data.(*fields); ok {
 		for _, entry := range *f {
-			if err := validateMergeSource(entry.value, visited); err != nil {
+			if err := validateAcyclic(entry.value, visited); err != nil {
 				return err
 			}
 		}
 	} else {
 		for _, child := range v.data.(map[string]*Value) {
-			if err := validateMergeSource(child, visited); err != nil {
+			if err := validateAcyclic(child, visited); err != nil {
 				return err
 			}
 		}
