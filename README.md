@@ -193,6 +193,24 @@ for _, item := range obj.GetArray("items") {
 `obj.Lookup("a.b")`。`Keys()` 返回按字典序排列的对象键；数组可以使用
 `Len()`、`At(index)` 和 `Append(value)`。
 
+### 预编译路径
+
+反复访问同一条路径时，可以用 `CompilePath` 解析一次，复用返回的 `Path`。
+它支持 `Get`、`Set`、`Delete` 和 `Append`。负数索引按每次操作时的数组长度
+计算。`Path` 的零值表示根路径。同一个 `Path` 可以跨协程共享；并发修改
+同一棵树仍需自行同步。
+
+```go
+last, err := jtree.CompilePath("items[-1].name")
+if err != nil {
+    return err
+}
+value, found, err := last.Get(obj)
+```
+
+固定路径可用 `MustCompilePath` 初始化；语法错误会触发 panic，外部输入请用
+`CompilePath`。`Path.Append` 会先转换全部参数，转换失败不会追加部分元素。
+
 ## 校验 JSON
 
 `jtree.Valid(text)` 和 `jtree.ValidBytes(data)` 判断输入是否恰好包含一个完整的

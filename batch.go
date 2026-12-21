@@ -48,7 +48,12 @@ func editBatch(text string, changes []Change) ([]byte, error) {
 		return nil, err
 	}
 	for i, change := range changes {
-		if err := applyEdit(v, change.path, change.op, change.values); err != nil {
+		var inline [8]pathPart
+		parts, err := parsePath(change.path, inline[:0])
+		if err == nil {
+			err = applyEdit(v, Path{parts: parts}, change.op, change.values)
+		}
+		if err != nil {
 			return nil, fmt.Errorf("jtree: change %d at %q: %w", i+1, change.path, err)
 		}
 	}

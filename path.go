@@ -14,6 +14,79 @@ type pathPart struct {
 	appendAtEnd bool
 }
 
+// Path is an immutable, reusable JSON path. Its zero value selects the root.
+// A Path can be shared by goroutines; concurrent mutation of a Value still
+// requires synchronization.
+type Path struct {
+	parts []pathPart
+}
+
+// CompilePath parses a path once for repeated use with different values.
+// Negative indexes are resolved against the current array on each use.
+func CompilePath(path string) (Path, error) {
+	var inline [8]pathPart
+	parts, err := parsePath(path, inline[:0])
+	if err != nil {
+		return Path{}, err
+	}
+	return Path{parts: append([]pathPart(nil), parts...)}, nil
+}
+
+// MustCompilePath is like [CompilePath] but panics on invalid syntax.
+// It is intended for initializing fixed paths.
+func MustCompilePath(path string) Path {
+	p, err := CompilePath(path)
+	if err != nil {
+		panic(err)
+	}
+	return p
+}
+
+// Get looks up p in v using [Value.Get] semantics.
+func (p Path) Get(v *Value) (*Value, bool, error) {
+	if v == nil {
+		return nil, false, ErrNilValue
+	}
+	return resolveParts(v, p.parts)
+}
+
+// Append adds values to the array at p, creating it if missing. All values
+// are converted before modifying the array.
+func (p Path) Append(v *Value, values ...any) error {
+	// Reject an incompatible target before invoking user marshalers.
+	if arr, found, err := p.Get(v); err != nil {
+		return err
+	} else if found && arr.kind != KindArray {
+		return arr.require(KindArray)
+	}
+	var inline [4]*Value
+	items := inline[:0]
+	for _, value := range values {
+		item, err := New(value)
+		if err != nil {
+			return err
+		}
+		items = append(items, item)
+	}
+	// A marshaler may have replaced the target or changed an array length.
+	arr, found, err := p.Get(v)
+	if err != nil {
+		return err
+	}
+	if !found {
+		arr = NewArray()
+		arr.data = items
+		return p.setItem(v, arr)
+	}
+	if err := arr.require(KindArray); err != nil {
+		return err
+	}
+	if len(items) != 0 {
+		arr.data = append(arr.data.([]*Value), items...)
+	}
+	return nil
+}
+
 func pathIndex(index, length int) int {
 	if index < 0 {
 		return length + index
@@ -78,10 +151,23 @@ func (v *Value) Set(path string, value any) error {
 	if err != nil {
 		return err
 	}
+	return Path{parts: parts}.Set(v, value)
+}
+
+// Set assigns value at p using [Value.Set] semantics.
+func (p Path) Set(v *Value, value any) error {
+	if v == nil {
+		return ErrNilValue
+	}
 	item, err := New(value)
 	if err != nil {
 		return err
 	}
+	return p.setItem(v, item)
+}
+
+func (p Path) setItem(v, item *Value) error {
+	parts := p.parts
 	// A custom json.Marshaler can have side effects, so validate against the
 	// current tree after conversion and immediately before applying changes.
 	if err := validateSet(v, parts); err != nil {
@@ -97,6 +183,7 @@ func (v *Value) Set(path string, value any) error {
 		last := i == len(parts)-1
 		if part.isIndex {
 			arr := current.data.([]*Value)
+			part.index = pathIndex(part.index, len(arr))
 			if last {
 				if part.index == len(arr) {
 					current.data = append(arr, item)
@@ -149,8 +236,6 @@ func validateSet(v *Value, parts []pathPart) error {
 			if index < 0 || index > len(arr) {
 				return fmt.Errorf("%w at path segment %d: index %d, length %d", ErrIndexOutOfRange, i+1, part.index, len(arr))
 			}
-			// The mutation pass reuses these validated absolute indexes.
-			parts[i].index = index
 			if index == len(arr) {
 				current = nil
 			} else {
@@ -186,6 +271,15 @@ func (v *Value) Delete(path string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
+	return Path{parts: parts}.Delete(v)
+}
+
+// Delete removes p from v and reports whether it existed, like [Value.Delete].
+func (p Path) Delete(v *Value) (bool, error) {
+	if v == nil {
+		return false, ErrNilValue
+	}
+	parts := p.parts
 	if len(parts) == 0 {
 		return false, fmt.Errorf("%w: cannot delete the root", ErrInvalidPath)
 	}

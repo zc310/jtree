@@ -60,6 +60,7 @@ func editJSON(text, path string, op editOp, values ...any) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
+	compiled := Path{parts: parts}
 	if op == editAppend {
 		parts = append(parts, pathPart{isIndex: true, appendAtEnd: true})
 	}
@@ -76,39 +77,21 @@ func editJSON(text, path string, op editOp, values ...any) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := applyEdit(v, path, op, values); err != nil {
+	if err := applyEdit(v, compiled, op, values); err != nil {
 		return nil, err
 	}
 	return v.MarshalTo(nil)
 }
 
-func applyEdit(v *Value, path string, op editOp, values []any) error {
+func applyEdit(v *Value, path Path, op editOp, values []any) error {
 	switch op {
 	case editAppend:
-		arr, found, err := v.Get(path)
-		if err != nil {
-			return err
-		}
-		if !found {
-			arr = NewArray()
-		}
-		if err := arr.require(KindArray); err != nil {
-			return err
-		}
-		for _, item := range values {
-			if err := arr.Append(item); err != nil {
-				return err
-			}
-		}
-		if !found {
-			return v.Set(path, arr)
-		}
-		return nil
+		return path.Append(v, values...)
 	case editDelete:
-		_, err := v.Delete(path)
+		_, err := path.Delete(v)
 		return err
 	case editSet:
-		return v.Set(path, values[0])
+		return path.Set(v, values[0])
 	default:
 		return errInvalidChange
 	}

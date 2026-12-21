@@ -47,6 +47,29 @@ func ExampleSet() {
 	// Output: {"items":[{"id":1}]}
 }
 
+func ExampleCompilePath() {
+	last, err := jtree.CompilePath("items[-1]")
+	if err != nil {
+		panic(err)
+	}
+	items := jtree.MustCompilePath("items")
+	obj := jtree.NewObject()
+	for _, n := range []int{1, 2} {
+		if err := items.Append(obj, n); err != nil {
+			panic(err)
+		}
+		if err := last.Set(obj, n*10); err != nil {
+			panic(err)
+		}
+	}
+	data, err := obj.MarshalJSON()
+	if err != nil {
+		panic(err)
+	}
+	fmt.Println(string(data))
+	// Output: {"items":[10,20]}
+}
+
 func ExampleGetMany() {
 	data := []byte(`{"user":{"name":"Alice","tags":[1,2]}}`)
 	raw, err := jtree.GetMany(data, "user.name", "user.tags[-1]", "user.age")
