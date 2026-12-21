@@ -37,6 +37,25 @@ func Example() {
 	// {"items":[{"name":"book"}],"user":{"name":"Alice"}}
 }
 
+func ExampleSet() {
+	// For multiple edits, parse once and reuse the *Value.
+	text, err := jtree.Set(`{}`, "items[0].id", 1)
+	if err != nil {
+		panic(err)
+	}
+	fmt.Println(text)
+	// Output: {"items":[{"id":1}]}
+}
+
+func ExampleDeleteBytes() {
+	data, err := jtree.DeleteBytes([]byte(`[1, 2, 3]`), "[1]")
+	if err != nil {
+		panic(err)
+	}
+	fmt.Println(string(data))
+	// Output: [1,3]
+}
+
 func ExampleValue_Merge() {
 	obj, err := jtree.Parse(`{"user":{"name":"Alice","age":18},"tags":["old"]}`)
 	if err != nil {

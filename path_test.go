@@ -6,6 +6,31 @@ import (
 	"testing"
 )
 
+func TestNegativePathIndexes(t *testing.T) {
+	v, err := Parse(`[[1],[2,3]]`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := v.GetInt("[-1][-2]"); got != 2 {
+		t.Fatalf("got %d, want 2", got)
+	}
+	if err := v.Set("[-1][-1]", 4); err != nil || v.GetInt("[1][1]") != 4 {
+		t.Fatalf("set last: %v", err)
+	}
+	if ok, err := v.Delete("[-1][-2]"); !ok || err != nil || v.GetInt("[1][0]") != 4 {
+		t.Fatalf("delete penultimate: %v, %v", ok, err)
+	}
+	if _, ok, err := v.Get("[-3]"); ok || err != nil {
+		t.Fatalf("out-of-range get: %v, %v", ok, err)
+	}
+	if ok, err := v.Delete("[-3][0]"); ok || err != nil {
+		t.Fatalf("out-of-range delete: %v, %v", ok, err)
+	}
+	if err := v.Set("[-1][-2]", 5); !errors.Is(err, ErrIndexOutOfRange) || v.GetInt("[1][0]") != 4 {
+		t.Fatalf("out-of-range set: %v", err)
+	}
+}
+
 func TestPathReadWrite(t *testing.T) {
 	root := NewObject()
 	entries := []struct {
@@ -63,7 +88,7 @@ func TestInvalidPaths(t *testing.T) {
 	root := NewObject()
 	paths := []string{
 		".a", "a.", "a..b", "a.[0]", "a[]", "a[", "a]", "a[0]tail",
-		"a[-1]", "a[+1]", "a[1.2]", `a['x']`, `a["unterminated]`,
+		"a[-0]", "a[-]", "a[--1]", "a[+1]", "a[1.2]", `a['x']`, `a["unterminated]`,
 		`a["bad\q"]`, `a["x"`, "a[9999999999999999999999999999999999]",
 		string([]byte{0xff}),
 	}

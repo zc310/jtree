@@ -13,9 +13,17 @@ type pathPart struct {
 	isIndex bool
 }
 
+func pathIndex(index, length int) int {
+	if index < 0 {
+		return length + index
+	}
+	return index
+}
+
 // Get looks up a path. Missing fields or array elements return
 // (nil, false, nil), while JSON null returns a Value and true.
-// The empty path refers to v itself.
+// The empty path refers to v itself. Negative array indexes count from the
+// end, so [-1] selects the last element.
 func (v *Value) Get(path string) (*Value, bool, error) {
 	if v == nil {
 		return nil, false, ErrNilValue
@@ -35,6 +43,9 @@ func resolveParts(v *Value, parts []pathPart) (*Value, bool, error) {
 		var found bool
 		var err error
 		if part.isIndex {
+			if part.index < 0 && current.kind == KindArray {
+				part.index = pathIndex(part.index, len(current.data.([]*Value)))
+			}
 			next, found, err = current.At(part.index)
 		} else {
 			next, found, err = current.Lookup(part.key)
@@ -52,7 +63,8 @@ func resolveParts(v *Value, parts []pathPart) (*Value, bool, error) {
 
 // Set assigns a JSON-convertible value at path. Missing intermediate objects
 // and arrays are created. An array index can address an existing element or
-// equal its length to append; gaps are not permitted.
+// equal its length to append; gaps are not permitted. Negative indexes
+// count from the end and must select an existing element.
 //
 // The empty path replaces v itself. The supplied value is copied, and errors
 // leave the tree unchanged.
@@ -132,13 +144,16 @@ func validateSet(v *Value, parts []pathPart) error {
 				return fmt.Errorf("jtree: path segment %d: %w", i+1, err)
 			}
 			arr := current.data.([]*Value)
-			if part.index > len(arr) {
+			index := pathIndex(part.index, len(arr))
+			if index < 0 || index > len(arr) {
 				return fmt.Errorf("%w at path segment %d: index %d, length %d", ErrIndexOutOfRange, i+1, part.index, len(arr))
 			}
-			if part.index == len(arr) {
+			// The mutation pass reuses these validated absolute indexes.
+			parts[i].index = index
+			if index == len(arr) {
 				current = nil
 			} else {
-				current = arr[part.index]
+				current = arr[index]
 			}
 		} else {
 			if err := current.require(KindObject); err != nil {
@@ -158,6 +173,7 @@ func containerFor(part pathPart) *Value {
 }
 
 // Delete removes a field or array element and reports whether it existed.
+// Negative array indexes count from the end, starting at [-1].
 // Removing an array element shifts later elements to the left. The empty path
 // cannot be deleted; use Set("", nil) to replace the root with JSON null.
 func (v *Value) Delete(path string) (bool, error) {
@@ -182,7 +198,8 @@ func (v *Value) Delete(path string) (bool, error) {
 			return false, err
 		}
 		arr := parent.data.([]*Value)
-		if last.index >= len(arr) {
+		last.index = pathIndex(last.index, len(arr))
+		if last.index < 0 || last.index >= len(arr) {
 			return false, nil
 		}
 		copy(arr[last.index:], arr[last.index+1:])
@@ -200,7 +217,7 @@ func (v *Value) Delete(path string) (bool, error) {
 	return true, nil
 }
 
-// Paths contain bare keys separated by dots, non-negative array indexes in
+// Paths contain bare keys separated by dots, signed array indexes in
 // brackets, and JSON-quoted keys in brackets, e.g. a[0]["key.with.dots"].
 func parsePath(path string, parts []pathPart) ([]pathPart, error) {
 	if !utf8.ValidString(path) {
@@ -279,13 +296,20 @@ func parseBracket(path string, start int) (pathPart, int, error) {
 		return pathPart{key: key}, i + 1, nil
 	}
 	numberStart := i
+	if path[i] == '-' {
+		i++
+	}
+	digits := i
 	for i < len(path) && path[i] >= '0' && path[i] <= '9' {
 		i++
 	}
-	if i == numberStart || i >= len(path) || path[i] != ']' {
+	if i == digits || i >= len(path) || path[i] != ']' {
 		return pathPart{}, 0, pathError(path, i)
 	}
 	index, err := strconv.Atoi(path[numberStart:i])
+	if index == 0 && path[numberStart] == '-' {
+		return pathPart{}, 0, pathError(path, start)
+	}
 	if err != nil {
 		return pathPart{}, 0, fmt.Errorf("%w at byte %d: array index is too large", ErrInvalidPath, numberStart)
 	}

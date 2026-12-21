@@ -413,16 +413,22 @@ var plainStringByte = func() [256]bool {
 }()
 
 func (p *jsonParser) parseString() (string, error) {
+	i := p.plainStringEnd()
+	if i < len(p.data) && p.data[i] == '"' {
+		start := p.pos + 1
+		p.pos = i + 1
+		return p.data[start:i], nil
+	}
+	return p.parseComplexString(i)
+}
+
+func (p *jsonParser) plainStringEnd() int {
 	start := p.pos + 1
 	i := start
 	for i < len(p.data) && plainStringByte[p.data[i]] {
 		i++
 	}
-	if i < len(p.data) && p.data[i] == '"' {
-		p.pos = i + 1
-		return p.data[start:i], nil
-	}
-	return p.parseComplexString(i)
+	return i
 }
 
 func (p *jsonParser) parseComplexString(first int) (string, error) {
@@ -469,14 +475,24 @@ func (p *jsonParser) parseComplexString(first int) (string, error) {
 
 func (p *jsonParser) parseNumber() (*Value, error) {
 	start := p.pos
+	if err := p.scanNumber(); err != nil {
+		return nil, err
+	}
+	value := p.newValue()
+	value.kind = KindNumber
+	value.text = p.data[start:p.pos]
+	return value, nil
+}
+
+func (p *jsonParser) scanNumber() error {
 	data := p.data
-	i := start
+	i := p.pos
 	if data[i] == '-' {
 		i++
 	}
 	if i >= len(data) {
 		p.pos = i
-		return nil, p.errorf("invalid number")
+		return p.errorf("invalid number")
 	}
 	switch c := data[i]; {
 	case c == '0':
@@ -488,13 +504,13 @@ func (p *jsonParser) parseNumber() (*Value, error) {
 		}
 	default:
 		p.pos = i
-		return nil, p.errorf("invalid number")
+		return p.errorf("invalid number")
 	}
 	if i < len(data) && data[i] == '.' {
 		i++
 		if i >= len(data) || !isJSONDigit(data[i]) {
 			p.pos = i
-			return nil, p.errorf("invalid number")
+			return p.errorf("invalid number")
 		}
 		for i < len(data) && isJSONDigit(data[i]) {
 			i++
@@ -507,17 +523,14 @@ func (p *jsonParser) parseNumber() (*Value, error) {
 		}
 		if i >= len(data) || !isJSONDigit(data[i]) {
 			p.pos = i
-			return nil, p.errorf("invalid number")
+			return p.errorf("invalid number")
 		}
 		for i < len(data) && isJSONDigit(data[i]) {
 			i++
 		}
 	}
 	p.pos = i
-	value := p.newValue()
-	value.kind = KindNumber
-	value.text = data[start:i]
-	return value, nil
+	return nil
 }
 
 func isJSONDigit(c byte) bool {
