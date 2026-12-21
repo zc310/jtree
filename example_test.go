@@ -47,6 +47,15 @@ func ExampleSet() {
 	// Output: {"items":[{"id":1}]}
 }
 
+func ExampleAppend() {
+	text, err := jtree.Append(`{}`, "items", "pen", "book")
+	if err != nil {
+		panic(err)
+	}
+	fmt.Println(text)
+	// Output: {"items":["pen","book"]}
+}
+
 func ExampleDeleteBytes() {
 	data, err := jtree.DeleteBytes([]byte(`[1, 2, 3]`), "[1]")
 	if err != nil {

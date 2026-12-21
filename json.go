@@ -1,11 +1,22 @@
 package jtree
 
 import (
+	"encoding/json"
 	"fmt"
 	"io"
 	"strings"
 	"sync"
 )
+
+// Valid reports whether text contains exactly one complete JSON value.
+func Valid(text string) bool {
+	return json.Valid([]byte(text))
+}
+
+// ValidBytes is like [Valid] for byte slices. It does not retain data.
+func ValidBytes(data []byte) bool {
+	return json.Valid(data)
+}
 
 // Parse parses exactly one JSON value from text. Strings and numbers may
 // share memory with text; treat text as immutable (Go strings already are).

@@ -7,6 +7,91 @@ import (
 	"testing"
 )
 
+func TestAppendJSON(t *testing.T) {
+	for _, tc := range []struct {
+		input, path string
+		values      []any
+		want        string
+	}{
+		{`[]`, "", []any{1, true, nil}, `[1,true,null]`},
+		{` [ 1 ] `, "", []any{`[2]`, json.RawMessage(`[3]`)}, `[1,"[2]",[3]]`},
+		{`{"a":[1]}`, "a", []any{2, 3}, `{"a":[1,2,3]}`},
+		{`{}`, "a[0].b", []any{"x"}, `{"a":[{"b":["x"]}]}`},
+		{`[[],[1]]`, "[-1]", []any{2}, `[[],[1,2]]`},
+		{`{"a":[],"a":[1]}`, "a", []any{2}, `{"a":[1,2]}`},
+		{`[1]`, "", nil, `[1]`},
+		{`{}`, "a", nil, `{"a":[]}`},
+	} {
+		text, err := Append(tc.input, tc.path, tc.values...)
+		if err != nil || text != tc.want {
+			t.Errorf("Append(%s, %q) = %q, %v; want %s", tc.input, tc.path, text, err, tc.want)
+		}
+		input := []byte(tc.input)
+		out, err := AppendBytes(input, tc.path, tc.values...)
+		if err != nil || string(out) != tc.want || string(input) != tc.input {
+			t.Fatalf("AppendBytes(%s, %q) = %q, %v; want %s", tc.input, tc.path, out, err, tc.want)
+		}
+		input[0] = '!'
+		if string(out) != tc.want {
+			t.Fatal("output aliases input")
+		}
+	}
+}
+
+func TestAppendErrors(t *testing.T) {
+	for _, tc := range []struct {
+		input, path string
+		value       any
+		want        error
+	}{
+		{`[] true`, "", 1, nil},
+		{`[]`, "", json.RawMessage(`[`), nil},
+		{`[]`, "[", 1, ErrInvalidPath},
+		{`[]`, "[2]", 1, ErrIndexOutOfRange},
+		{`{"a":null}`, "a", 1, ErrTypeMismatch},
+		{`{}`, "", 1, ErrTypeMismatch},
+	} {
+		text, err := Append(tc.input, tc.path, 0, tc.value)
+		out, byteErr := AppendBytes([]byte(tc.input), tc.path, 0, tc.value)
+		if text != "" || out != nil || err == nil || byteErr == nil ||
+			tc.want != nil && (!errors.Is(err, tc.want) || !errors.Is(byteErr, tc.want)) {
+			t.Errorf("Append(%s, %q): got (%q, %v), (%q, %v)", tc.input, tc.path, text, err, out, byteErr)
+		}
+	}
+}
+
+type overwriteInput []byte
+
+func (input overwriteInput) MarshalJSON() ([]byte, error) {
+	for i := range input {
+		input[i] = '!'
+	}
+	return []byte("9"), nil
+}
+
+func TestEditInputSnapshot(t *testing.T) {
+	input := []byte(`[1,2]`)
+	out, err := SetBytes(input, "[0]", overwriteInput(input))
+	if err != nil || string(out) != `[9,2]` {
+		t.Fatalf("SetBytes: %s, %v", out, err)
+	}
+	input = []byte(`[1,2]`)
+	out, err = AppendBytes(input, "", 3, overwriteInput(input))
+	if err != nil || string(out) != `[1,2,3,9]` {
+		t.Fatalf("AppendBytes: %s, %v", out, err)
+	}
+}
+
+func TestValid(t *testing.T) {
+	for _, input := range []string{``, `[] true`, `null`, ` [1, 2] `, `1e+`, `{"a":1,}`, `"x"`, `"\q"`} {
+		_, err := Parse(input)
+		want := err == nil
+		if Valid(input) != want || ValidBytes([]byte(input)) != want {
+			t.Errorf("validity of %q: want %v", input, want)
+		}
+	}
+}
+
 func FuzzEditAgainstTree(f *testing.F) {
 	f.Add(`{"a":[1,2],"b":true}`, "a[0]")
 	f.Add(`{"a":[1,2],"b":true}`, "a[-1]")
@@ -15,7 +100,13 @@ func FuzzEditAgainstTree(f *testing.F) {
 	f.Add(`{"a":1,"b":"\u0061"}`, "a")
 	f.Fuzz(func(t *testing.T, input, path string) {
 		for _, remove := range []bool{false, true} {
-			got, err := editJSON(input, path, 42, remove)
+			var got []byte
+			var err error
+			if remove {
+				got, err = DeleteBytes([]byte(input), path)
+			} else {
+				got, err = SetBytes([]byte(input), path, 42)
+			}
 			tree, wantErr := Parse(input)
 			if wantErr == nil {
 				if remove {

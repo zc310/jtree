@@ -173,6 +173,12 @@ for _, item := range obj.GetArray("items") {
 `obj.Lookup("a.b")`。`Keys()` 返回按字典序排列的对象键；数组可以使用
 `Len()`、`At(index)` 和 `Append(value)`。
 
+## 校验 JSON
+
+`jtree.Valid(text)` 和 `jtree.ValidBytes(data)` 判断输入是否恰好包含一个完整的
+JSON 值，允许首尾空白。它们使用 `encoding/json` 的语法校验，不构建树。
+解析和一次性修改已经包含校验，无需提前调用。
+
 ## 一次性修改 JSON
 
 只改一处时，可以直接使用包级函数。每次调用都会校验完整的 JSON，按上述
@@ -196,6 +202,14 @@ fmt.Println(text, string(data))
 字符串；要写入其中的 JSON 值，可传入 `json.RawMessage`。
 `Delete` 和 `DeleteBytes` 不允许空路径。路径不存在时仍成功返回紧凑 JSON；
 需要判断是否实际删除时，请用 `(*Value).Delete`。
+
+`Append` 和 `AppendBytes` 可以向指定数组一次追加多个值，空路径表示根数组。
+缺失的数组按 `Set` 的规则创建；已有的目标必须是数组，`null` 也会返回类型错误。
+不传追加值时，已有数组保持不变，缺失的数组仍会创建。
+
+```go
+text, err := jtree.Append(`{"items":[1]}`, "items", 2, 3) // {"items":[1,2,3]}
+```
 
 输出不保证保留原始空白、字段顺序或转义形式。字节版本不会修改输入，返回的
 切片与输入相互独立。出错时，函数返回错误，字符串结果为 `""`，字节结果为 `nil`。

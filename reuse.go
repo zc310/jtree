@@ -63,9 +63,14 @@ func (p *Parser) Parse(text string) (*Value, error) {
 // ParseBytes parses one JSON value. The caller may immediately reuse data.
 func (p *Parser) ParseBytes(data []byte) (*Value, error) {
 	p.input = append(p.input[:0], data...)
-	// Slice and string headers share the same pointer and length prefix. The
-	// buffer and returned tree are both invalidated by the next parse call.
-	return p.parse(*(*string)(unsafe.Pointer(&p.input)), true)
+	return p.parse(readOnlyString(p.input), true)
+}
+
+// readOnlyString borrows data using the shared pointer and length prefix
+// of slice and string headers. The string must not outlive the immutable
+// use of data. In particular, never pass it across a user callback.
+func readOnlyString(data []byte) string {
+	return *(*string)(unsafe.Pointer(&data))
 }
 
 func (p *Parser) parse(text string, borrowed bool) (*Value, error) {

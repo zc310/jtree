@@ -8,9 +8,10 @@ import (
 )
 
 type pathPart struct {
-	key     string
-	index   int
-	isIndex bool
+	key         string
+	index       int
+	isIndex     bool
+	appendAtEnd bool
 }
 
 func pathIndex(index, length int) int {

@@ -10,28 +10,65 @@ import (
 // Strings remain strings; use json.RawMessage for a JSON-encoded value.
 // For multiple edits, call [Parse] once and modify the resulting *Value.
 func Set(text, path string, value any) (string, error) {
-	out, err := editJSON(text, path, value, false)
+	out, err := editJSON(text, path, editSet, value)
 	return string(out), err
 }
 
 // SetBytes is like [Set] for byte slices. It leaves data unchanged and returns
 // an independent slice on success or nil on error.
 func SetBytes(data []byte, path string, value any) ([]byte, error) {
-	return editJSON(string(data), path, value, false)
+	return editJSON(editInput(data, value), path, editSet, value)
 }
 
-func editJSON(text, path string, value any, remove bool) ([]byte, error) {
+// Custom marshalers can modify data through another reference. Snapshot
+// the input before converting values that might invoke user code.
+func editInput(data []byte, values ...any) string {
+	for _, v := range values {
+		switch v.(type) {
+		case nil, int, string, bool:
+		default:
+			return string(data)
+		}
+	}
+	return readOnlyString(data)
+}
+
+type editOp uint8
+
+const (
+	editSet editOp = iota
+	editDelete
+	editAppend
+)
+
+// Append adds values to the array at path and returns compact JSON.
+// An empty path selects the root array. Missing arrays are created using
+// [Value.Set] rules. Existing non-arrays, including null, are errors.
+func Append(text, path string, values ...any) (string, error) {
+	out, err := editJSON(text, path, editAppend, values...)
+	return string(out), err
+}
+
+// AppendBytes is like [Append] but returns an independent slice or nil on error.
+func AppendBytes(data []byte, path string, values ...any) ([]byte, error) {
+	return editJSON(editInput(data, values...), path, editAppend, values...)
+}
+
+func editJSON(text, path string, op editOp, values ...any) ([]byte, error) {
 	var inline [8]pathPart
 	parts, err := parsePath(path, inline[:0])
 	if err != nil {
 		return nil, err
 	}
-	s := editScanner{jsonParser: jsonParser{data: text}, remove: remove}
-	if len(parts) == 0 && !remove {
+	if op == editAppend {
+		parts = append(parts, pathPart{isIndex: true, appendAtEnd: true})
+	}
+	s := editScanner{jsonParser: jsonParser{data: text}, remove: op == editDelete}
+	if len(parts) == 0 && op == editSet {
 		s.end = len(text)
 	}
-	if !(remove && len(parts) == 0) && s.scan(parts, 0) && s.nextToken() == 0 && s.pos == len(text) {
-		return s.splice(value)
+	if !(s.remove && len(parts) == 0) && s.scan(parts, 0) && s.nextToken() == 0 && s.pos == len(text) {
+		return s.splice(values)
 	}
 	// Preserve tree semantics and diagnostics for ambiguous keys, missing
 	// intermediate containers, type mismatches and invalid documents.
@@ -39,10 +76,32 @@ func editJSON(text, path string, value any, remove bool) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	if remove {
+	switch op {
+	case editAppend:
+		arr, found, err := v.Get(path)
+		if err != nil {
+			return nil, err
+		}
+		if !found {
+			arr = NewArray()
+		}
+		if err := arr.require(KindArray); err != nil {
+			return nil, err
+		}
+		for _, item := range values {
+			if err := arr.Append(item); err != nil {
+				return nil, err
+			}
+		}
+		if !found {
+			if err := v.Set(path, arr); err != nil {
+				return nil, err
+			}
+		}
+	case editDelete:
 		_, err = v.Delete(path)
-	} else {
-		err = v.Set(path, value)
+	case editSet:
+		err = v.Set(path, values[0])
 	}
 	if err != nil {
 		return nil, err
@@ -55,14 +114,14 @@ func editJSON(text, path string, value any, remove bool) ([]byte, error) {
 // path succeeds; an empty path is invalid. For multiple edits or to check
 // whether a value was removed, call [Parse] once and use [Value.Delete].
 func Delete(text, path string) (string, error) {
-	out, err := editJSON(text, path, nil, true)
+	out, err := editJSON(text, path, editDelete)
 	return string(out), err
 }
 
 // DeleteBytes is like [Delete] for byte slices. It leaves data unchanged and
 // returns an independent slice on success or nil on error.
 func DeleteBytes(data []byte, path string) ([]byte, error) {
-	return editJSON(string(data), path, nil, true)
+	return editJSON(readOnlyString(data), path, editDelete)
 }
 
 type editScanner struct {
@@ -149,7 +208,7 @@ func (s *editScanner) container(parts []pathPart, depth int, object bool) bool {
 			c = s.nextToken()
 		}
 		member := s.pos
-		match := last || len(parts) > 0 && parts[0].index == count
+		match := last || len(parts) > 0 && !parts[0].appendAtEnd && parts[0].index == count
 		if object {
 			if c != '"' {
 				return false
@@ -193,7 +252,7 @@ func (s *editScanner) container(parts []pathPart, depth int, object bool) bool {
 		count++
 	}
 	if !found && len(parts) > 0 && !s.remove {
-		if len(parts) != 1 || !object && parts[0].index != count {
+		if len(parts) != 1 || !object && !parts[0].appendAtEnd && parts[0].index != count {
 			return false
 		}
 		s.start, s.end, s.comma = s.pos, s.pos, count > 0
@@ -205,7 +264,7 @@ func (s *editScanner) container(parts []pathPart, depth int, object bool) bool {
 	return true
 }
 
-func (s *editScanner) splice(value any) ([]byte, error) {
+func (s *editScanner) splice(values []any) ([]byte, error) {
 	size := len(s.data) - (s.end - s.start)
 	if !s.remove {
 		size += 24
@@ -215,15 +274,18 @@ func (s *editScanner) splice(value any) ([]byte, error) {
 	}
 	out := make([]byte, 0, size)
 	out = append(out, s.data[:s.start]...)
-	if s.comma {
+	if s.comma && len(values) > 0 {
 		out = append(out, ',')
 	}
 	if s.addKey {
 		out = appendJSONString(out, s.key)
 		out = append(out, ':')
 	}
-	if !s.remove {
-		switch v := value.(type) {
+	for i, item := range values {
+		if i > 0 {
+			out = append(out, ',')
+		}
+		switch v := item.(type) {
 		case int:
 			out = strconv.AppendInt(out, int64(v), 10)
 		case bool:
@@ -233,11 +295,11 @@ func (s *editScanner) splice(value any) ([]byte, error) {
 		case nil:
 			out = append(out, "null"...)
 		default:
-			item, err := New(value)
+			node, err := New(item)
 			if err != nil {
 				return nil, err
 			}
-			out, err = item.MarshalTo(out)
+			out, err = node.MarshalTo(out)
 			if err != nil {
 				return nil, err
 			}
