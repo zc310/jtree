@@ -17,7 +17,11 @@ type Pointer struct {
 // beginning with '#' are not accepted. Array indexes are checked at lookup
 // time because a token may also be a literal object key.
 func CompilePointer(text string) (Pointer, error) {
-	tokens, err := parsePointer(text, nil)
+	var tokens []string
+	if len(text) > 0 && text[0] == '/' {
+		tokens = make([]string, 0, strings.Count(text, "/"))
+	}
+	tokens, err := parsePointer(text, tokens)
 	if err != nil {
 		return Pointer{}, err
 	}

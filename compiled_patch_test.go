@@ -141,3 +141,51 @@ func BenchmarkPatchReuse(b *testing.B) {
 		})
 	}
 }
+
+func BenchmarkCompilePatch(b *testing.B) {
+	b.ReportAllocs()
+	for i := 0; i < b.N; i++ {
+		if _, err := CompilePatch(reusablePatch); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
+
+func FuzzCompilePatchMembers(f *testing.F) {
+	f.Add(`{"a":[1,true,null]}`)
+	f.Add(`[1,]`)
+	f.Add(`"\u0061"`)
+	f.Add(`1e9999`)
+	f.Fuzz(func(t *testing.T, raw string) {
+		// The operation wrapper leaves two fewer levels for the value.
+		// A top-level comma could inject another member into this wrapper.
+		if !Valid(raw) {
+			return
+		}
+		for _, key := range []string{"value", "extension"} {
+			prefix := `[{"op":"add","path":"/x",`
+			if key == "extension" {
+				prefix += `"value":null,`
+			}
+			patch := prefix + `"` + key + `":` + raw + `}]`
+			p, err := CompilePatch(patch)
+			if !Valid(patch) {
+				if err == nil {
+					t.Fatal("accepted invalid patch")
+				}
+				continue
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, err := p.Apply(`{}`)
+			want := `{"x":null}`
+			if key == "value" {
+				want, _ = Edit(`{"x":` + raw + `}`)
+			}
+			if err != nil || got != want {
+				t.Fatalf("got %s, %v; want %s", got, err, want)
+			}
+		}
+	})
+}

@@ -8,7 +8,7 @@ type Patch struct {
 
 // CompilePatch validates the operation array and compiles its JSON Pointers.
 // Document-dependent checks, including array indexes and test operations,
-// run on each application.
+// run on each application. The compiled patch may retain text.
 func CompilePatch(text string) (Patch, error) {
 	var p Patch
 	err := decodePatch(text, func(op patchOperation) error {

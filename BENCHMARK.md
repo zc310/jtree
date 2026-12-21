@@ -8,6 +8,25 @@
 go test -run='^$' -bench='^BenchmarkJSON$' -benchmem -benchtime=300ms -count=3 -cpu=1
 ```
 
+## JSON Patch 解析与执行
+
+本节单独使用 Go 1.28rc1、linux/amd64、AMD Ryzen 9 5950X，默认 `-cpu=32`。
+测试使用 `compiled_patch_test.go` 中的 `reusablePatch`，包含 `test`、`add`、
+`copy`、`replace`、`move` 和 `remove` 各一次。下表为同机两次测量的耗时范围。
+
+```sh
+go test -run '^$' -bench '^Benchmark(PatchReuse|CompilePatch)$' -benchmem -benchtime=300ms -count=2
+```
+
+| 操作 | 优化前 | 直接解析补丁后 | 分配次数（前 → 后） |
+| --- | ---: | ---: | ---: |
+| `ApplyPatch` | 11.189–11.207 µs | 2.464–2.494 µs | 129 → 30 |
+| `CompilePatch` | 9.925–9.993 µs | 1.558–1.559 µs | 116 → 17 |
+| `Patch.Apply` | 1.406–1.415 µs | 1.372–1.377 µs | 26 → 26 |
+
+`ApplyPatch` 包含解析补丁和执行，`CompilePatch` 只编译补丁；`Patch.Apply`
+复用已编译的补丁，计时包含目标文档的解析和序列化。目标文档为 `{"version":1}`。
+
 ## 解析与读取
 
 | 样本 | `ParseBytes` | 复用 `Parser` | `Parse(string)` | 标准库 `Decoder` | 解析并读取 `items[2].name` |

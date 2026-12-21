@@ -1,10 +1,8 @@
 package jtree
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"math/big"
 	"strings"
 )
@@ -75,67 +73,123 @@ type patchOperation struct {
 
 const patchCopyBudget = 16 << 20
 
-// Decode operation members explicitly: names are case-sensitive, an absent
-// value differs from null, and duplicate control members are ambiguous.
-func readOperation(dec *json.Decoder) (patchOperation, error) {
+// Operations share one parser and its value arena. Control strings can
+// reference the input directly; only "value" needs a subtree.
+type patchReader struct{ jsonParser }
+
+func (r *patchReader) take(c byte) bool {
+	r.skipSpace()
+	if r.pos == len(r.data) || r.data[r.pos] != c {
+		return false
+	}
+	r.pos++
+	return true
+}
+
+func (r *patchReader) skipMember() error {
+	scan := editScanner{jsonParser: jsonParser{data: r.data, pos: r.pos}}
+	if scan.scan(nil, 2) {
+		r.pos = scan.pos
+		return nil
+	}
+	// Preserve the parser's Unicode handling and syntax diagnostics.
+	_, err := r.parseValue(2)
+	return err
+}
+
+func (r *patchReader) readControl(key string, dst *string, seen *bool) error {
+	if *seen {
+		return fmt.Errorf("duplicate %q", key)
+	}
+	if r.pos == len(r.data) || r.data[r.pos] != '"' {
+		return fmt.Errorf("expected string member %q", key)
+	}
+	*seen = true
+	text, err := r.parseString()
+	*dst = text
+	return err
+}
+
+func (r *patchReader) readOperation() (patchOperation, error) {
 	var op patchOperation
-	first, err := dec.Token()
-	if err != nil {
-		return op, err
+	if !r.take('{') {
+		return op, r.errorf("expected operation object")
 	}
-	if first != json.Delim('{') {
-		return op, errors.New("expected operation object")
-	}
-	fields := make(map[string]json.RawMessage, 4)
-	for dec.More() {
-		key, err := dec.Token()
+	var seenOp, seenPath, seenFrom, ignoredFrom, seenValue bool
+	for {
+		r.skipSpace()
+		if r.pos == len(r.data) || r.data[r.pos] != '"' {
+			return op, r.errorf("expected operation member name")
+		}
+		key, err := r.parseString()
 		if err != nil {
 			return op, err
 		}
-		var raw json.RawMessage
-		if err := dec.Decode(&raw); err != nil {
+		if !r.take(':') {
+			return op, r.errorf("expected colon after %q", key)
+		}
+		r.skipSpace()
+		switch key {
+		case "op":
+			err = r.readControl(key, &op.op, &seenOp)
+		case "path":
+			err = r.readControl(key, &op.path, &seenPath)
+		case "from":
+			// Only copy and move require a string here. The operation
+			// name can appear later, so defer that check until then.
+			if !seenFrom && r.pos < len(r.data) && r.data[r.pos] != '"' {
+				seenFrom, ignoredFrom = true, true
+				err = r.skipMember()
+			} else {
+				err = r.readControl(key, &op.from, &seenFrom)
+			}
+		case "value":
+			if seenValue {
+				return op, errors.New(`duplicate "value"`)
+			}
+			seenValue = true
+			if op.op == "remove" || op.op == "move" || op.op == "copy" {
+				err = r.skipMember()
+			} else {
+				// Most patch bytes describe control members, not values.
+				// Start with a small arena, growing normally for large trees.
+				if r.free == nil {
+					r.free = make([]Value, minInt(8, 1+len(r.data)/64))
+				}
+				op.value, err = r.parseValue(2)
+			}
+		default:
+			err = r.skipMember()
+		}
+		if err != nil {
 			return op, err
 		}
-		switch key {
-		case "op", "path", "from", "value":
-		default:
-			continue
+		if r.take('}') {
+			break
 		}
-		name := key.(string)
-		if fields[name] != nil {
-			return op, fmt.Errorf("duplicate %q", key)
+		if !r.take(',') {
+			return op, r.errorf("expected comma or end of operation")
 		}
-		fields[name] = raw
 	}
-	if _, err := dec.Token(); err != nil {
-		return op, err
-	}
-	readString := func(name string, dst *string) error {
-		raw := fields[name]
-		if len(raw) == 0 || raw[0] != '"' {
-			return fmt.Errorf("expected string member %q", name)
-		}
-		return json.Unmarshal(raw, dst)
-	}
-	if err := readString("op", &op.op); err != nil {
-		return op, err
-	}
-	if err := readString("path", &op.path); err != nil {
-		return op, err
+	if !seenOp || !seenPath {
+		return op, errors.New("operation requires op and path")
 	}
 	switch op.op {
 	case "add", "replace", "test":
-		if fields["value"] == nil {
+		if op.value == nil {
 			return op, errors.New("missing value")
 		}
-		op.value, err = ParseBytes(fields["value"])
 	case "copy", "move":
-		err = readString("from", &op.from)
+		if !seenFrom || ignoredFrom {
+			return op, errors.New(`expected string member "from"`)
+		}
+		op.value = nil
 	case "remove":
+		op.value = nil
 	default:
 		return op, fmt.Errorf("unknown operation %q", op.op)
 	}
-	return op, err
+	return op, nil
 }
 
 func runPatch(root *Value, patch string) error {
@@ -146,17 +200,15 @@ func runPatch(root *Value, patch string) error {
 }
 
 func decodePatch(patch string, visit func(patchOperation) error) error {
-	dec := json.NewDecoder(strings.NewReader(patch))
-	dec.UseNumber()
-	first, err := dec.Token()
-	if err != nil {
-		return fmt.Errorf("jtree: JSON patch: %w", err)
-	}
-	if first != json.Delim('[') {
+	r := patchReader{jsonParser{data: patch}}
+	if !r.take('[') {
 		return fmt.Errorf("%w: expected JSON patch array", ErrTypeMismatch)
 	}
-	for i := 0; dec.More(); i++ {
-		op, err := readOperation(dec)
+	for i := 0; !r.take(']'); i++ {
+		if i > 0 && !r.take(',') {
+			return r.errorf("expected comma or end of patch")
+		}
+		op, err := r.readOperation()
 		if err == nil {
 			err = op.compile()
 		}
@@ -167,10 +219,8 @@ func decodePatch(patch string, visit func(patchOperation) error) error {
 			return op.wrapError(i, err)
 		}
 	}
-	if _, err := dec.Token(); err != nil {
-		return fmt.Errorf("jtree: incomplete JSON patch: %w", err)
-	}
-	if _, err := dec.Token(); err != io.EOF {
+	r.skipSpace()
+	if r.pos != len(r.data) {
 		return errors.New("jtree: unexpected data after JSON patch")
 	}
 	return nil

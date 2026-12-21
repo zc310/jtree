@@ -81,6 +81,68 @@ func TestPatchRollback(t *testing.T) {
 	}
 }
 
+func TestPatchReaderMembers(t *testing.T) {
+	const patch = ` [
+		{ "from": {"unused":[1,2]}, "value": null, "path": "/x", "\u006fp": "a\u0064d" },
+		{ "from": "/x", "path": "/y", "op": "copy", "value": {"ignored":true} },
+		{ "value": [false], "op": "remove", "path": "/x", "unknown": [1,{"k":"}"}] },
+		{ "op":"add", "value":{"a":1,"a":2}, "path":"/z" }
+	] `
+	const want = `{"y":null,"z":{"a":2}}`
+	if got, err := ApplyPatch(`{}`, patch); got != want || err != nil {
+		t.Fatalf("one-shot: %s, %v", got, err)
+	}
+	p, err := CompilePatch(patch)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := p.Apply(`{}`); got != want || err != nil {
+		t.Fatalf("compiled: %s, %v", got, err)
+	}
+}
+
+func TestPatchReaderRejectsMalformedOperations(t *testing.T) {
+	const valid = `{"op":"add","path":"/x","value":1}`
+	for _, patch := range []string{
+		`[` + valid + `,]`, `[` + valid + valid + `]`, `[` + valid + `] null`,
+		`[{"op":"add","path":"/x","value":1,}]`,
+		`[{"op":"add","path":"/x","value":1,"unknown":[1,]}]`,
+		`[{"op":"add","path":"/x","value":1,"unknown":"\q"}]`,
+		`[{"op":"remove","path":"/old","value":01}]`,
+		`[{"op":"add","path":"/x","value":null,"value":null}]`,
+		`[{"op":"add","path":"/x","p\u0061th":"/y","value":1}]`,
+		`[{"op":"add","\u006fp":"remove","path":"/x","value":1}]`,
+		`[{"from":false,"op":"copy","path":"/x"}]`,
+		`[{"from":false,"op":"remove","path":"/old","from":"/x"}]`,
+		`[{"op":"remove","path":"/old","from":}]`,
+		`[{"op":"add","path":"/x","value":0` + "\x00" + `}]`,
+	} {
+		if _, err := CompilePatch(patch); err == nil {
+			t.Errorf("compiled invalid patch %q", patch)
+		}
+		v := mustParse(t, `{"old":1}`)
+		if err := v.ApplyPatch(patch); err == nil || mustJSON(t, v) != `{"old":1}` {
+			t.Errorf("invalid patch %q: %v, %s", patch, err, mustJSON(t, v))
+		}
+	}
+}
+
+func TestPatchReaderDepth(t *testing.T) {
+	for _, key := range []string{"value", "unknown"} {
+		for _, depth := range []int{jsonMaxNestingDepth - 2, jsonMaxNestingDepth - 1} {
+			extra := ""
+			if key == "unknown" {
+				extra = `"value":true,`
+			}
+			patch := `[{"op":"add","path":"/x",` + extra + `"` + key + `":` +
+				strings.Repeat("[", depth) + strings.Repeat("]", depth) + `}]`
+			if _, err := CompilePatch(patch); (err == nil) != Valid(patch) {
+				t.Fatalf("%s at depth %d: %v", key, depth, err)
+			}
+		}
+	}
+}
+
 func TestInvalidPatch(t *testing.T) {
 	for _, patch := range []string{
 		``, `{}`, `null`, `[] []`, `[1]`, `[{}]`, `[`, `[{},]`, `[{"op":"remove","path":"/x"}`,

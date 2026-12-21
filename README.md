@@ -460,7 +460,8 @@ for _, data := range documents {
 `patch.Apply(text)` 返回字符串，`patch.ApplyBytes(data)` 返回独立的字节切片。
 `patch.ApplyTo(obj)` 全部成功后才替换原树，成功后需要重新获取子节点引用。
 `Patch` 零值等价于 `[]`。多个协程可以共享编译结果，各自操作独立的文档；
-每次调用单独计算 `copy` 额度。`CompilePatchBytes` 返回后可以复用输入缓冲区。
+每次调用单独计算 `copy` 额度。`CompilePatch` 的结果和应用补丁后的树可能
+引用补丁字符串。`CompilePatchBytes` 会复制输入，返回后可以复用输入缓冲区。
 
 ### 生成 JSON Patch
 
