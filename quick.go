@@ -28,34 +28,57 @@ func Exists(data []byte, keys ...string) bool {
 // GetBytes returns decoded string bytes or the text of a number or boolean.
 // The result may alias data. Missing, null and composite values return nil.
 func GetBytes(data []byte, keys ...string) []byte {
+	b, _ := quickBytes(data, keys)
+	return b
+}
+
+// The second result reports whether the bytes are independent of data.
+func quickBytes(data []byte, keys []string) ([]byte, bool) {
 	raw := GetRaw(data, keys...)
 	if len(raw) == 0 {
-		return nil
+		return nil, false
 	}
 	switch raw[0] {
 	case '"':
-		return quickUnquote(raw)
+		return quickStringBytes(raw)
 	case 'n', '[', '{':
-		return nil
+		return nil, false
 	}
-	return raw
+	return raw, false
 }
 
 func quickUnquote(raw []byte) []byte {
+	b, _ := quickStringBytes(raw)
+	return b
+}
+
+func quickStringBytes(raw []byte) ([]byte, bool) {
 	b := raw[1 : len(raw)-1 : len(raw)-1]
-	if bytes.IndexByte(b, '\\') < 0 && utf8.Valid(b) {
-		return b
+	if utf8.Valid(b) {
+		if bytes.IndexByte(b, '\\') < 0 {
+			return b, false
+		}
+		for _, c := range b {
+			if c < 0x20 {
+				return nil, false
+			}
+		}
+		return decodeEscapes(readOnlyString(b)), true
 	}
 	var text string
 	if json.Unmarshal(raw, &text) != nil {
-		return nil
+		return nil, false
 	}
-	return []byte(text)
+	return []byte(text), true
 }
 
 // GetString returns an independent string with the same conversions as GetBytes.
 func GetString(data []byte, keys ...string) string {
-	return string(GetBytes(data, keys...))
+	b, owned := quickBytes(data, keys)
+	if owned {
+		return readOnlyString(b)
+	}
+	return string(b)
 }
 
 func quickNumber(data []byte, keys []string) []byte {

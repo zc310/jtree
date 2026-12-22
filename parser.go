@@ -467,13 +467,18 @@ func (p *jsonParser) parseComplexString(first int) (string, error) {
 		case c == '"':
 			p.pos = i + 1
 			raw := p.data[contentStart:i]
-			if !fallback && (high < utf8.RuneSelf || utf8.ValidString(raw)) {
+			if high < utf8.RuneSelf || utf8.ValidString(raw) {
 				if escapes == 0 {
 					return raw, nil
 				}
-				return decodeSimpleEscapes(raw, escapes), nil
+				if !fallback {
+					return decodeSimpleEscapes(raw, escapes), nil
+				}
+				if decoded := decodeEscapes(raw); decoded != nil {
+					return readOnlyString(decoded), nil
+				}
 			}
-			// Delegate Unicode escapes, malformed escapes and invalid UTF-8.
+			// Preserve standard diagnostics and invalid UTF-8 replacement.
 			var text string
 			if err := json.Unmarshal([]byte(p.data[start:p.pos]), &text); err != nil {
 				return "", fmt.Errorf("jtree: decode JSON at byte %d: %w", start, err)

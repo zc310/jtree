@@ -29,11 +29,32 @@ Go 1.28rc1，Linux amd64，单线程，两次测量。预热后用 `Parser.Parse
 包含 500 个带换行、引号、反斜杠和制表符转义的字符串及一个 `null` 的数组。
 直接解码常见转义后，耗时从 156.7–160.0 µs 降至 45.5–46.1 µs，
 每次解析从约 40 KB、1500 次分配降至 12 KB、500 次分配。
-含 `\uXXXX` 或无效 UTF-8 的字符串仍交给 `encoding/json` 处理。
+此组样本只包含双字节转义。Unicode 转义另见下表。
 
 ```sh
 go test -run '^$' -bench '^BenchmarkSimpleEscapes$' -cpu=1 -benchtime=300ms -count=2
 ```
+
+## 快速取值、Unicode 转义与小对象序列化
+
+Go 1.28rc1，Linux amd64，单线程，单次测量。快速取值直接读取根字符串；
+Unicode 数组由 500 个转义的“中文😀”和一个 `null` 组成，复用 `Parser`。
+小对象使用 `NewObject` 写入四个字段，再复用 `MarshalTo` 输出缓冲区。
+
+```sh
+go test -run '^$' -bench '^Benchmark(QuickEscapes|UnicodeArray|SmallMapMarshal)$' -benchmem -cpu=1 -benchtime=200ms
+```
+
+| 场景 | 优化前 | 优化后 | 分配次数（前 → 后） |
+| --- | ---: | ---: | ---: |
+| `GetBytes` 常见转义 | 317.5 ns | 93.8 ns | 3 → 1 |
+| `GetString` 常见转义 | 322.2 ns | 93.1 ns | 3 → 1 |
+| `GetBytes` Unicode 转义 | 304.9 ns | 98.9 ns | 3 → 1 |
+| `GetString` Unicode 转义 | 314.2 ns | 99.5 ns | 3 → 1 |
+| Unicode 数组解析 | 161.4 µs | 46.2 µs | 1500 → 500 |
+| 四字段 map 序列化 | 225.8 ns | 146.8 ns | 1 → 0 |
+
+无效 UTF-8 仍由标准库处理。map 存储的对象超过 8 个字段时仍会分配键名切片。
 
 ## 复用 Reader 输入缓冲区
 

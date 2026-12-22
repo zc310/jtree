@@ -413,6 +413,9 @@ func FuzzStringEscapes(f *testing.F) {
 			t.Fatalf("%q: standard=%v parse=%v", doc, err, gotErr)
 		}
 		if err == nil {
+			if got := GetString([]byte(doc)); got != want {
+				t.Fatalf("GetString(%q) = %q, want %q", doc, got, want)
+			}
 			if got, e := v.String(); e != nil || got != want {
 				t.Fatalf("%q: got %q, %v; want %q", doc, got, e, want)
 			}

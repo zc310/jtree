@@ -68,8 +68,16 @@ func appendJSONValue(dst []byte, value *Value, active map[*Value]bool, depth int
 		}
 		return append(dst, '}'), nil
 	}
-	obj := value.data.(map[string]*Value)
-	keys := make([]string, 0, len(obj))
+	return appendMapFields(dst, value.data.(map[string]*Value), active, depth)
+}
+
+// Keep the temporary key array out of the recursive array and compact-object path.
+func appendMapFields(dst []byte, obj map[string]*Value, active map[*Value]bool, depth int) ([]byte, error) {
+	var small [8]string
+	keys := small[:0]
+	if len(obj) > len(small) {
+		keys = make([]string, 0, len(obj))
+	}
 	for key := range obj {
 		keys = append(keys, key)
 	}
