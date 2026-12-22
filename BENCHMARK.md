@@ -296,6 +296,22 @@ go test -run '^$' -bench '^BenchmarkMergePatchBuffers$' -cpu=1 -benchtime=300ms
 | `MergePatchBytes` | 98.16 µs | 159880 | 35 |
 | `Parser.MergePatchBytesInto` | 39.84 µs | 272 | 4 |
 
+## 嵌套对象差异比较
+
+Go 1.28rc1，Linux amd64，单线程，前后各测一次。两份文档各含 500 个相同的
+嵌套对象，仅根对象的 `version` 字段不同。计时包括两份文档的解析和差异生成。
+紧凑对象直接遍历已排序字段，map 存储的对象仍需收集并排序键名。
+
+```sh
+go test -run '^$' -bench '^BenchmarkDiffObjects$' -cpu=1 -benchtime=300ms
+```
+
+| 接口 | 优化前 | 优化后 | B/op（前 → 后） | 分配次数（前 → 后） |
+| --- | ---: | ---: | ---: | ---: |
+| `Diff` | 639.78 µs | 537.84 µs | 562248 → 498248 | 2090 → 90 |
+| `CreatePatch` | 628.27 µs | 541.06 µs | 562336 → 498336 | 2093 → 93 |
+| `CreateMergePatch` | 625.68 µs | 542.47 µs | 562488 → 498488 | 2092 → 92 |
+
 ## 复用 Reader 输入缓冲区
 
 Go 1.28rc1，Linux amd64，单线程。`BenchmarkDecodeReader` 在预热后重复读取

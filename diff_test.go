@@ -7,6 +7,35 @@ import (
 	"testing"
 )
 
+func BenchmarkDiffObjects(b *testing.B) {
+	var doc strings.Builder
+	doc.WriteByte('{')
+	for i := 0; i < 500; i++ {
+		doc.WriteString(`"k` + strconv.Itoa(i) + `":{"id":1,"name":"Alice","meta":{"active":true}},`)
+	}
+	before := doc.String() + `"version":1}`
+	after := doc.String() + `"version":2}`
+	for _, mode := range []string{"Diff", "CreatePatch", "CreateMergePatch"} {
+		b.Run(mode, func(b *testing.B) {
+			b.ReportAllocs()
+			for i := 0; i < b.N; i++ {
+				var err error
+				switch mode {
+				case "Diff":
+					_, err = Diff(before, after)
+				case "CreatePatch":
+					_, err = CreatePatch(before, after)
+				case "CreateMergePatch":
+					_, err = CreateMergePatch(before, after)
+				}
+				if err != nil {
+					b.Fatal(err)
+				}
+			}
+		})
+	}
+}
+
 func BenchmarkDiffArray(b *testing.B) {
 	var items []string
 	for i := 0; i < 3000; i++ {

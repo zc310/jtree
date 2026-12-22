@@ -70,42 +70,34 @@ func objectPatch(path []byte, left, right *Value) (*Value, error) {
 	if left == nil || left.kind != KindObject {
 		left = nil
 		changes = make(map[string]*Value)
-	} else {
-		keys, _ := left.Keys()
-		for _, key := range keys {
-			if _, found := right.lookup(key); !found {
-				if changes == nil {
-					changes = make(map[string]*Value)
-				}
-				changes[key] = &Value{}
-			}
-		}
 	}
-	keys, _ := right.Keys()
-	for _, key := range keys {
-		next, _ := right.lookup(key)
-		var old *Value
-		if left != nil {
-			old, _ = left.lookup(key)
-		}
-		if next.kind == KindObject {
+	err := compareMembers(left, right, func(key string, old, next *Value) error {
+		owner := right
+		if next == nil {
+			owner = left
+			next = &Value{}
+		} else if next.kind == KindObject {
 			child, err := objectPatch(appendPathKey(path, key), old, next)
 			if err != nil {
-				return nil, err
+				return err
 			}
 			if child == nil {
-				continue
+				return nil
 			}
 			next = child
 		} else if equalJSON(old, next) {
-			continue
+			return nil
 		} else if next.kind == KindNull {
-			return nil, fmt.Errorf("%w at %s", ErrUnrepresentablePatch, appendPathKey(path, key))
+			return fmt.Errorf("%w at %s", ErrUnrepresentablePatch, appendPathKey(path, key))
 		}
 		if changes == nil {
 			changes = make(map[string]*Value)
 		}
-		changes[key] = next
+		changes[owner.ownedString(key)] = next
+		return nil
+	})
+	if err != nil {
+		return nil, err
 	}
 	if changes == nil {
 		return nil, nil

@@ -1,6 +1,9 @@
 package jtree
 
-import "fmt"
+import (
+	"fmt"
+	"sort"
+)
 
 // Diff returns ordered changes that transform before into after using [Edit].
 // It ignores whitespace, object order and string escape spelling. Number
@@ -120,26 +123,90 @@ func (d *differ) key(path []byte, key string) []byte {
 	return appendPathKey(path, key)
 }
 
-func (d *differ) object(path []byte, left, right *Value) {
-	// Both values are objects. Merge their sorted keys in lexical order.
-	a, _ := left.Keys()
-	b, _ := right.Keys()
-	for len(a) > 0 || len(b) > 0 {
+// sortedMembers borrows compact fields directly. Map-backed objects only
+// need a sorted key list. Keys may refer to a reusable parser's input.
+type sortedMembers struct {
+	compact fields
+	keys    []string
+	object  map[string]*Value
+}
+
+func membersOf(v *Value) sortedMembers {
+	if v == nil {
+		return sortedMembers{}
+	}
+	if f, ok := v.data.(*fields); ok {
+		return sortedMembers{compact: *f}
+	}
+	obj := v.data.(map[string]*Value)
+	keys := make([]string, 0, len(obj))
+	for key := range obj {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	return sortedMembers{keys: keys, object: obj}
+}
+
+func (m *sortedMembers) next() (field, bool) {
+	if len(m.compact) != 0 {
+		f := m.compact[0]
+		m.compact = m.compact[1:]
+		return f, true
+	}
+	if len(m.keys) != 0 {
+		key := m.keys[0]
+		m.keys = m.keys[1:]
+		return field{key, m.object[key]}, true
+	}
+	return field{}, false
+}
+
+// Visit potentially different members in lexical order. A nil side denotes
+// an absent member; explicit JSON null is a non-nil Value.
+func compareMembers(left, right *Value, visit func(string, *Value, *Value) error) error {
+	a, b := membersOf(left), membersOf(right)
+	x, hasX := a.next()
+	y, hasY := b.next()
+	for hasX || hasY {
+		var err error
 		switch {
-		case len(b) == 0 || len(a) > 0 && a[0] < b[0]:
-			d.remove(d.key(path, a[0]))
-			a = a[1:]
-		case len(a) == 0 || b[0] < a[0]:
-			child, _ := right.lookup(b[0])
-			d.set(d.key(path, b[0]), child, true)
-			b = b[1:]
+		case !hasY || hasX && x.key < y.key:
+			err = visit(x.key, x.value, nil)
+			x, hasX = a.next()
+		case !hasX || y.key < x.key:
+			err = visit(y.key, nil, y.value)
+			y, hasY = b.next()
 		default:
-			old, _ := left.lookup(a[0])
-			next, _ := right.lookup(b[0])
-			d.compare(d.key(path, a[0]), old, next)
-			a, b = a[1:], b[1:]
+			// Skip unchanged leaves before building paths. Matching keys
+			// come from the right tree so patches can track their owner.
+			l, r := x.value, y.value
+			if l.kind == KindObject || l.kind == KindArray || l.kind != r.kind ||
+				l.text != r.text || l.boolean != r.boolean {
+				err = visit(y.key, l, r)
+			}
+			x, hasX = a.next()
+			y, hasY = b.next()
+		}
+		if err != nil {
+			return err
 		}
 	}
+	return nil
+}
+
+func (d *differ) object(path []byte, left, right *Value) {
+	compareMembers(left, right, func(key string, old, next *Value) error {
+		child := d.key(path, key)
+		switch {
+		case next == nil:
+			d.remove(child)
+		case old == nil:
+			d.set(child, next, true)
+		default:
+			d.compare(child, old, next)
+		}
+		return nil
+	})
 }
 
 func (d *differ) index(path []byte, i int) []byte {

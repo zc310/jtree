@@ -78,6 +78,41 @@ func TestCreateMergePatchErrors(t *testing.T) {
 	}
 }
 
+func TestMergePatchBorrowedKeys(t *testing.T) {
+	const before = `{"gone":1,"same":{"x":2},"keep":0}`
+	const after = `{"added":3,"same":{"x":4},"keep":0}`
+	for mask := 0; mask < 4; mask++ {
+		var a, b Parser
+		left, err := a.ParseBytes([]byte(before))
+		if err != nil {
+			t.Fatal(err)
+		}
+		right, err := b.ParseBytes([]byte(after))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if mask&1 != 0 {
+			left.mutableObject()
+		}
+		if mask&2 != 0 {
+			right.mutableObject()
+		}
+		patch, err := left.CreateMergePatch(right)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := a.ParseBytes([]byte(after)); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := b.ParseBytes([]byte(before)); err != nil {
+			t.Fatal(err)
+		}
+		if got := mustJSON(t, patch); got != `{"added":3,"gone":null,"same":{"x":4}}` {
+			t.Fatalf("storage %d: %s", mask, got)
+		}
+	}
+}
+
 func TestCreateMergePatchSnapshot(t *testing.T) {
 	var p Parser
 	target, err := p.ParseBytes([]byte(`{"list":[{"a":"one"}]}`))
