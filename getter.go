@@ -106,6 +106,19 @@ func readInto[T any](v *Value, dst *T) bool {
 		return readFloat(v, out, 32)
 	case *float64:
 		return readFloat(v, out, 64)
+	case *json.Number:
+		if v.kind == KindString {
+			// encoding/json also accepts strings containing exactly one
+			// JSON number, without surrounding whitespace.
+			p := jsonParser{data: v.text}
+			if len(p.data) == 0 || p.scanNumber() != nil || p.pos != len(p.data) {
+				return false
+			}
+		} else if v.kind != KindNumber {
+			return false
+		}
+		*out = json.Number(v.ownedString(v.text))
+		return true
 	case *string:
 		if v.kind != KindString {
 			return false
@@ -147,6 +160,8 @@ func readInto[T any](v *Value, dst *T) bool {
 	case *[]float32:
 		return readSlice(v, out)
 	case *[]float64:
+		return readSlice(v, out)
+	case *[]json.Number:
 		return readSlice(v, out)
 	case *[]string:
 		return readSlice(v, out)

@@ -200,6 +200,12 @@ for _, item := range obj.GetArray("items") {
 指数形式。超出范围时返回默认值；极小的数可能舍入为正零或负零。
 切片中任一元素溢出时，整个切片回退到默认值。
 
+需要保留 `-0`、`1.2500e+10` 等数字原文时，可用 `Get[json.Number]` 或
+`Get[[]json.Number]`。这两个泛型接口也接受内容符合 JSON 数字语法的字符串，
+例如 `"42"`，不接受 `" 42"` 或 `"01"`。只允许数字节点时请用 `v.Number()`。
+从 `Parse` 得到的树读取时，数字文本可能引用整份输入；从 `Parser.ParseBytes`
+或 `Parser.Decode` 的可复用缓冲区读取时会复制文本，返回值可跨解析调用保留。
+
 需要区分失败原因时，`Get(path)` 返回 `(*Value, found, error)`：
 
 - 字段不存在或数组下标超出范围：`found == false`，`error == nil`。

@@ -135,6 +135,21 @@ go test -run '^$' -bench '^BenchmarkGetFloat$' -benchmem -cpu=1 -benchtime=250ms
 | `[]float32` 读取 100 个 `1.25` | 7708 ns | 2129 ns | 2056 → 416 | 15 → 1 |
 | `float64` 溢出回退 | 433.0 ns | 65.15 ns | 261 → 53 | 6 → 2 |
 
+### 从已有树读取数字原文
+
+Go 1.28rc1，Linux amd64，单线程，前后各测一次。`Parse` 在计时前完成。
+标量为 `18446744073709551616`，数组包含 99 个 `1.2500e+10` 和一个 `-0`。
+使用 `Parser.ParseBytes` 时，复制数字文本会产生额外分配。
+
+```sh
+go test -run '^$' -bench '^BenchmarkGetNumber$' -benchmem -cpu=1 -benchtime=250ms
+```
+
+| 目标类型 | 优化前 | 直接读取后 | B/op（前 → 后） | 分配次数（前 → 后） |
+| --- | ---: | ---: | ---: | ---: |
+| `json.Number` | 260.7 ns | 12.60 ns | 64 → 0 | 3 → 0 |
+| `[]json.Number` | 11322 ns | 764.2 ns | 9400 → 1792 | 118 → 1 |
+
 ## 复用 Reader 输入缓冲区
 
 Go 1.28rc1，Linux amd64，单线程。`BenchmarkDecodeReader` 在预热后重复读取

@@ -8,6 +8,79 @@ import (
 	"testing"
 )
 
+func BenchmarkGetNumber(b *testing.B) {
+	v, err := Parse(`{"id":18446744073709551616,"xs":[` + strings.Repeat("1.2500e+10,", 99) + `-0]}`)
+	if err != nil {
+		b.Fatal(err)
+	}
+	b.Run("Scalar", func(b *testing.B) {
+		for i := 0; i < b.N; i++ {
+			if Get[json.Number](v, "id") != "18446744073709551616" {
+				b.Fatal("bad number")
+			}
+		}
+	})
+	b.Run("Slice", func(b *testing.B) {
+		for i := 0; i < b.N; i++ {
+			if len(Get[[]json.Number](v, "xs")) != 100 {
+				b.Fatal("bad slice")
+			}
+		}
+	})
+}
+
+func TestNumberSliceGetter(t *testing.T) {
+	v := mustParse(t, `{"a":[1,"-0.00E+1","\u0032"],"empty":[]}`)
+	if got := Get[[]json.Number](v, "a"); !reflect.DeepEqual(got, []json.Number{"1", "-0.00E+1", "2"}) {
+		t.Fatalf("mixed array: %q", got)
+	}
+	if Get[[]json.Number](v, "empty") == nil {
+		t.Fatal("empty array returned nil")
+	}
+	for _, s := range []string{`[1,null]`, `[1," 2"]`, `[1,"2 "]`, `[1,"01"]`, `[1,"+2"]`, `[1,true]`} {
+		def := []json.Number{"77"}
+		if got := Get(mustParse(t, s), "", def); !reflect.DeepEqual(got, def) {
+			t.Errorf("%s: got %q, want default", s, got)
+		}
+	}
+}
+
+func TestNumberGetterReuse(t *testing.T) {
+	var p Parser
+	doc := []byte(`{"id":18446744073709551616,"xs":[-0,1.2500e+10,1e9999]}`)
+	v, err := p.ParseBytes(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := Get[json.Number](v, "id")
+	xs := Get[[]json.Number](v, "xs")
+	if _, err := p.ParseBytes([]byte(strings.Repeat(" ", len(doc)-1) + "0")); err != nil {
+		t.Fatal(err)
+	}
+	if id != "18446744073709551616" || !reflect.DeepEqual(xs, []json.Number{"-0", "1.2500e+10", "1e9999"}) {
+		t.Fatalf("retained numbers: %q, %q", id, xs)
+	}
+}
+
+func FuzzNumberGetter(f *testing.F) {
+	for _, s := range []string{`-0`, `1.2500e+10`, `1e9999`, `"42"`, `"01"`, `"\u0031"`, `""`, `true`, `{}`, `[]`} {
+		f.Add(s)
+	}
+	f.Fuzz(func(t *testing.T, text string) {
+		v, err := Parse(text)
+		if err != nil || v.IsNull() {
+			return
+		}
+		var want json.Number
+		if json.Unmarshal([]byte(text), &want) != nil {
+			want = "77"
+		}
+		if got := Get[json.Number](v, "", "77"); got != want {
+			t.Fatalf("%q: got %q, want %q", text, got, want)
+		}
+	})
+}
+
 func BenchmarkGetFloat(b *testing.B) {
 	v, err := Parse(`{"x":1.25,"big":1e999,"xs":[` + strings.Repeat("1.25,", 99) + `1.25]}`)
 	if err != nil {
