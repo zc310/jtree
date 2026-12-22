@@ -42,10 +42,27 @@ func (p Patch) applyJSON(text string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
+	return p.marshalResult(nil, v)
+}
+
+// ApplyPatchBytesInto applies a compiled patch to data, reusing the parser
+// and replacing dst's contents. Use the returned slice; it may have grown.
+// As with [Parser.EditBytesInto], data and dst may overlap. The result survives
+// parser reuse. Parse and patch errors return nil without writing to dst.
+// A serialization error may leave partial writes in the destination buffer.
+func (p *Parser) ApplyPatchBytesInto(dst, data []byte, patch Patch) ([]byte, error) {
+	v, err := p.ParseBytes(data)
+	if err != nil {
+		return nil, err
+	}
+	return patch.marshalResult(dst[:0], v)
+}
+
+func (p Patch) marshalResult(dst []byte, v *Value) ([]byte, error) {
 	if err := p.run(v); err != nil {
 		return nil, err
 	}
-	return v.MarshalTo(nil)
+	return v.MarshalTo(dst)
 }
 
 // ApplyTo applies p atomically to v, like [Value.ApplyPatch]. Reacquire

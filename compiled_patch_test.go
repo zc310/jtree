@@ -15,6 +15,71 @@ const reusablePatch = `[
 	{"op":"remove","path":"/version"}
 ]`
 
+func TestApplyPatchBytesInto(t *testing.T) {
+	patch, err := CompilePatch(reusablePatch)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var p Parser
+	data := append(make([]byte, 0, 128), `{"version":1}`...)
+	out, err := p.ApplyPatchBytesInto(data, data, patch)
+	if err != nil || string(out) != `{"first":{"id":1},"items":[{"id":2}]}` || &out[0] != &data[0] {
+		t.Fatalf("overlap: %s, %v", out, err)
+	}
+	saved := string(out)
+	fail, err := CompilePatch(`[{"op":"remove","path":"/first"},{"op":"test","path":"/items","value":[]}]`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := p.ApplyPatchBytesInto(out, out, fail); got != nil || !errors.Is(err, ErrPatchTest) ||
+		!strings.Contains(err.Error(), "operation 2") || string(out) != saved {
+		t.Fatalf("failed patch: %s, %v", got, err)
+	}
+	if err := p.SetMaxDepth(1); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := p.ApplyPatchBytesInto(out, out, Patch{}); got != nil || !errors.Is(err, ErrDepthLimit) {
+		t.Fatalf("depth limit: %s, %v", got, err)
+	}
+	if got, err := p.ApplyPatchBytesInto(out, []byte(`{} []`), Patch{}); got != nil || err == nil {
+		t.Fatal("accepted invalid suffix")
+	}
+	again, err := p.ApplyPatchBytesInto(make([]byte, 1), []byte(`{"version":1}`), patch)
+	p.Release()
+	if err != nil || string(again) != saved || string(out) != saved {
+		t.Fatalf("reuse after failure: %s, %v", again, err)
+	}
+}
+
+func BenchmarkPatchBuffers(b *testing.B) {
+	patch, err := CompilePatch(reusablePatch)
+	if err != nil {
+		b.Fatal(err)
+	}
+	data := []byte(`{"version":1,"rows":[` + strings.Repeat(`{"id":123,"name":"Alice"},`, 500) + `null]}`)
+	for _, mode := range []string{"ApplyBytes", "ApplyPatchBytesInto"} {
+		b.Run(mode, func(b *testing.B) {
+			var p Parser
+			dst, err := p.ApplyPatchBytesInto(make([]byte, 0, len(data)+128), data, patch)
+			if err != nil {
+				b.Fatal(err)
+			}
+			b.ReportAllocs()
+			b.ResetTimer()
+			for i := 0; i < b.N; i++ {
+				if mode == "ApplyBytes" {
+					dst, err = patch.ApplyBytes(data)
+				} else {
+					dst, err = p.ApplyPatchBytesInto(dst, data, patch)
+				}
+				if err != nil {
+					b.Fatal(err)
+				}
+			}
+		})
+	}
+}
+
 func TestCompiledPatchIsolation(t *testing.T) {
 	data := []byte(reusablePatch)
 	p, err := CompilePatchBytes(data)

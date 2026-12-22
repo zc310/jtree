@@ -507,6 +507,30 @@ for _, data := range documents {
 每次调用单独计算 `copy` 额度。`CompilePatch` 的结果和应用补丁后的树可能
 引用补丁字符串。`CompilePatchBytes` 会复制输入，返回后可以复用输入缓冲区。
 
+连续处理多份文档时，`Parser.ApplyPatchBytesInto` 还可以复用解析器和输出缓冲区：
+
+```go
+var p jtree.Parser
+var dst []byte
+for _, data := range documents {
+    out, err := p.ApplyPatchBytesInto(dst, data, patch)
+    if err != nil {
+        return err
+    }
+    dst = out
+    fmt.Println(string(out))
+}
+```
+
+输出从 `dst` 开头写入，容量不足时自动扩容。输入先复制到解析器中，因此可用
+`p.ApplyPatchBytesInto(data, data, patch)` 覆盖输入。结果独立于解析器，若要跨
+输出缓冲区复用保留结果，请先复制。解析或补丁操作失败时返回 `nil`，不改写
+目标缓冲区；序列化失败时缓冲区可能已部分改写。
+
+此方法会使解析器上次返回的树失效。`SetMaxDepth` 限制输入文档的深度，
+补丁结果仍遵循 JSON Patch 的 10000 层上限。并发处理时可共享 `patch`，
+每个协程应使用独立的解析器和输出缓冲区。
+
 ### 生成 JSON Patch
 
 `CreatePatch(before, after)` 生成可交给 `ApplyPatch` 的 RFC 6902 操作数组。

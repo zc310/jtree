@@ -265,6 +265,22 @@ go test -run '^$' -bench '^BenchmarkBatchBuffers$' -cpu=1 -benchtime=300ms
 | `EditBytes` | 96.01 µs | 141296 | 32 |
 | `Parser.EditBytesInto` | 39.48 µs | 632 | 7 |
 
+## 预编译 JSON Patch 与缓冲区复用
+
+Go 1.28rc1，Linux amd64，单线程，各测一次。目标文档包含 `version` 字段和
+由 500 个对象及一个 `null` 组成的 `rows` 数组。六操作补丁 `reusablePatch`
+修改顶层字段，保留 `rows`。两组均不计补丁编译时间，计时包含输入复制、
+解析、应用补丁和序列化。复用版已预热且输出容量充足。
+
+```sh
+go test -run '^$' -bench '^BenchmarkPatchBuffers$' -cpu=1 -benchtime=300ms
+```
+
+| 接口 | 耗时 | B/op | allocs/op |
+| --- | ---: | ---: | ---: |
+| `Patch.ApplyBytes` | 101.49 µs | 160088 | 45 |
+| `Parser.ApplyPatchBytesInto` | 41.57 µs | 992 | 19 |
+
 ## 复用 Reader 输入缓冲区
 
 Go 1.28rc1，Linux amd64，单线程。`BenchmarkDecodeReader` 在预热后重复读取

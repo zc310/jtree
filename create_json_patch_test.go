@@ -102,9 +102,16 @@ func FuzzCreatePatch(f *testing.F) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		var parser Parser
+		var dst []byte
+		data := []byte(before)
 		for i := 0; i < 2; i++ {
 			if got, err := compiled.Apply(before); err != nil || got != want {
 				t.Fatalf("compiled patch %s (run %d): %s, %v; want %s", patch, i, got, err, want)
+			}
+			dst, err = parser.ApplyPatchBytesInto(dst, data, compiled)
+			if err != nil || string(dst) != want || string(data) != before {
+				t.Fatalf("buffered patch %s (run %d): %s, %v; want %s", patch, i, dst, err, want)
 			}
 		}
 	})
