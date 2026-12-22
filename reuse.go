@@ -107,6 +107,29 @@ func (p *Parser) copyInput(data []byte) string {
 	return readOnlyString(p.input.Bytes())
 }
 
+func (p *Parser) copyPair(a, b []byte) (string, string) {
+	p.Reset()
+	p.input.Write(a)
+	p.input.Write(b)
+	// Either write may grow the buffer. Borrow only after both writes.
+	text := readOnlyString(p.input.Bytes())
+	return text[:len(a)], text[len(a):]
+}
+
+// Separate cursors share storage without resetting the first tree while
+// reading the second. A nil parser uses independent, immutable strings.
+func parsePair(p *Parser, a, b, first, second string) (*Value, *Value, error) {
+	left, err := (&jsonParser{data: a, reuse: p, borrowed: p != nil}).parse()
+	if err != nil {
+		return nil, nil, fmt.Errorf("jtree: %s: %w", first, err)
+	}
+	right, err := (&jsonParser{data: b, reuse: p, borrowed: p != nil}).parse()
+	if err != nil {
+		return nil, nil, fmt.Errorf("jtree: %s: %w", second, err)
+	}
+	return left, right, nil
+}
+
 // readOnlyString borrows data using the shared pointer and length prefix
 // of slice and string headers. The string must not outlive the immutable
 // use of data. In particular, never pass it across a user callback.

@@ -24,7 +24,19 @@ func createJSONPatch(before, after string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	return encodePatch(left, right)
+	return encodePatch(nil, left, right)
+}
+
+// CreatePatchBytesInto generates an RFC 6902 patch like [CreatePatchBytes],
+// reusing p and replacing dst's contents. Both inputs are copied before
+// writing, so dst may overlap either. The result survives parser reuse.
+// On error it returns nil; encoding errors may leave partial writes in dst.
+func (p *Parser) CreatePatchBytesInto(dst, before, after []byte) ([]byte, error) {
+	left, right, err := p.parseDiffBytes(before, after)
+	if err != nil {
+		return nil, err
+	}
+	return encodePatch(dst[:0], left, right)
 }
 
 // CreatePatch returns the encoded JSON Patch transforming v into target.
@@ -33,7 +45,7 @@ func (v *Value) CreatePatch(target *Value) (string, error) {
 	if err := validateDiffInputs(v, target); err != nil {
 		return "", err
 	}
-	out, err := encodePatch(v, target)
+	out, err := encodePatch(nil, v, target)
 	return string(out), err
 }
 
@@ -42,8 +54,8 @@ type patchWriter struct {
 	err error
 }
 
-func encodePatch(left, right *Value) ([]byte, error) {
-	w := patchWriter{out: []byte{'['}}
+func encodePatch(dst []byte, left, right *Value) ([]byte, error) {
+	w := patchWriter{out: append(dst, '[')}
 	d := differ{patch: &w}
 	var buf [128]byte
 	d.compare(buf[:0], left, right)

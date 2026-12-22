@@ -7,7 +7,46 @@ import (
 	"testing"
 )
 
-func BenchmarkDiffObjects(b *testing.B) {
+func TestCreatePatchBuffers(t *testing.T) {
+	var p Parser
+	for _, tc := range []struct {
+		create func([]byte, []byte, []byte) ([]byte, error)
+		want   string
+	}{
+		{p.CreatePatchBytesInto, `[{"op":"replace","path":"/a/0","value":2}]`},
+		{p.CreateMergePatchBytesInto, `{"a":[2]}`},
+	} {
+		for _, overlapTarget := range []bool{false, true} {
+			before := append(make([]byte, 0, 128), `{"a":[1]}`...)
+			after := append(make([]byte, 0, 128), `{"a":[2]}`...)
+			dst := before
+			if overlapTarget {
+				dst = after
+			}
+			out, err := tc.create(dst, before, after)
+			p.Release()
+			if err != nil || string(out) != tc.want || &out[0] != &dst[0] {
+				t.Fatalf("overlap target=%v: %s, %v", overlapTarget, out, err)
+			}
+		}
+		if err := p.SetMaxDepth(1); err != nil {
+			t.Fatal(err)
+		}
+		dst := []byte("keep")
+		for _, pair := range [][2]string{{`{}`, `[] []`}, {`[`, `{}`}, {`[[]]`, `[]`}, {`[]`, `[{}]`}} {
+			out, err := tc.create(dst, []byte(pair[0]), []byte(pair[1]))
+			if err == nil || out != nil || string(dst) != "keep" {
+				t.Fatalf("pair %q: %s, %v", pair, out, err)
+			}
+		}
+		p.Release()
+	}
+	if out, err := p.CreateMergePatchBytesInto(nil, []byte(`{}`), []byte(`{"x":null}`)); out != nil || !errors.Is(err, ErrUnrepresentablePatch) {
+		t.Fatalf("unrepresentable: %s, %v", out, err)
+	}
+}
+
+func diffObjectDocs() (string, string) {
 	var doc strings.Builder
 	doc.WriteByte('{')
 	for i := 0; i < 500; i++ {
@@ -15,6 +54,43 @@ func BenchmarkDiffObjects(b *testing.B) {
 	}
 	before := doc.String() + `"version":1}`
 	after := doc.String() + `"version":2}`
+	return before, after
+}
+
+func BenchmarkCreatePatchBuffers(b *testing.B) {
+	a, z := diffObjectDocs()
+	before, after := []byte(a), []byte(z)
+	for _, merge := range []bool{false, true} {
+		var p Parser
+		name, plain, reuse := "JSON", CreatePatchBytes, p.CreatePatchBytesInto
+		if merge {
+			name, plain, reuse = "Merge", CreateMergePatchBytes, p.CreateMergePatchBytesInto
+		}
+		b.Run(name+"/Bytes", func(b *testing.B) {
+			for i := 0; i < b.N; i++ {
+				if _, err := plain(before, after); err != nil {
+					b.Fatal(err)
+				}
+			}
+		})
+		b.Run(name+"/Into", func(b *testing.B) {
+			dst, err := reuse(nil, before, after)
+			if err != nil {
+				b.Fatal(err)
+			}
+			b.ResetTimer()
+			for i := 0; i < b.N; i++ {
+				dst, err = reuse(dst, before, after)
+				if err != nil {
+					b.Fatal(err)
+				}
+			}
+		})
+	}
+}
+
+func BenchmarkDiffObjects(b *testing.B) {
+	before, after := diffObjectDocs()
 	for _, mode := range []string{"Diff", "CreatePatch", "CreateMergePatch"} {
 		b.Run(mode, func(b *testing.B) {
 			b.ReportAllocs()

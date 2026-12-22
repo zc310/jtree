@@ -1,7 +1,5 @@
 package jtree
 
-import "fmt"
-
 type mergeMode uint8
 
 const (
@@ -32,24 +30,14 @@ func applyMergePatch(text, patch string) ([]byte, error) {
 // The depth limit applies to each input. A parse error returns nil without
 // writing to dst. The result survives parser reuse.
 func (p *Parser) MergePatchBytesInto(dst, data, patch []byte) ([]byte, error) {
-	p.Reset()
-	p.input.Write(data)
-	p.input.Write(patch)
-	// Borrow only after both writes: either write can grow the buffer.
-	text := readOnlyString(p.input.Bytes())
-	return marshalMergePatch(p, dst[:0], text[:len(data)], text[len(data):])
+	a, b := p.copyPair(data, patch)
+	return marshalMergePatch(p, dst[:0], a, b)
 }
 
 func marshalMergePatch(p *Parser, out []byte, text, patch string) ([]byte, error) {
-	// Separate cursors share the parser's storage without resetting the
-	// target's nodes while reading the patch.
-	dst, err := (&jsonParser{data: text, reuse: p, borrowed: p != nil}).parse()
+	dst, source, err := parsePair(p, text, patch, "merge target", "merge patch")
 	if err != nil {
-		return nil, fmt.Errorf("jtree: merge target: %w", err)
-	}
-	source, err := (&jsonParser{data: patch, reuse: p, borrowed: p != nil}).parse()
-	if err != nil {
-		return nil, fmt.Errorf("jtree: merge patch: %w", err)
+		return nil, err
 	}
 	// Both trees are private and acyclic, so replacement nodes can move
 	// directly into the result.

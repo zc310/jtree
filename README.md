@@ -559,6 +559,29 @@ result, err := jtree.ApplyPatch(before, patch)
 | 传输标准操作数组，含数组插入或写入 `null` | `CreatePatch` | `ApplyPatch` |
 | 传输以对象为主的增量更新，`null` 表示删除 | `CreateMergePatch` | `MergePatch` |
 
+### 批量生成补丁
+
+多次比较字节切片时，可复用一个 `Parser` 和输出缓冲区。以下示例生成 RFC 6902
+补丁；需要 RFC 7396 时，将方法换成 `p.CreateMergePatchBytesInto`。
+
+```go
+var p jtree.Parser
+var dst []byte
+for i := 1; i < len(versions); i++ {
+    out, err := p.CreatePatchBytesInto(dst, versions[i-1], versions[i])
+    if err != nil {
+        return err
+    }
+    dst = out
+    fmt.Println(string(out))
+}
+```
+
+两个输入都会完整解析，分别受 `SetMaxDepth` 限制。输出从 `dst` 开头写入，
+容量不足时自动扩容。`dst` 可以与任一输入重叠，但会覆盖相应数据。返回结果
+独立于解析器，复用输出缓冲区前请复制需要保留的补丁。失败返回 `nil`，
+编码失败时缓冲区可能已部分改写。每次调用都会使解析器上次返回的树失效。
+
 ## 合并
 
 `Merge(value)` 将传入值合并到当前 `Value`。双方都是对象时，按字段递归合并；

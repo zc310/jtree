@@ -148,6 +148,11 @@ func FuzzCreateMergePatch(f *testing.F) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		var p Parser
+		buffered, err := p.CreateMergePatchBytesInto(nil, []byte(before), []byte(after))
+		if err != nil || string(buffered) != patch {
+			t.Fatalf("buffered: %s, %v; want %s", buffered, err, patch)
+		}
 		got, err := MergePatch(before, patch)
 		if err != nil || got != after {
 			t.Fatalf("generated %s: got %s, %v; want %s", patch, got, err, after)

@@ -312,6 +312,22 @@ go test -run '^$' -bench '^BenchmarkDiffObjects$' -cpu=1 -benchtime=300ms
 | `CreatePatch` | 628.27 µs | 541.06 µs | 562336 → 498336 | 2093 → 93 |
 | `CreateMergePatch` | 625.68 µs | 542.47 µs | 562488 → 498488 | 2092 → 92 |
 
+### 复用缓冲区生成补丁
+
+沿用上节的 500 个嵌套对象，改用字节切片输入。Go 1.28rc1，Linux amd64，
+单线程，各测一次。计时包含输入复制、解析和补丁生成，`Into` 版本已预热。
+
+```sh
+go test -run '^$' -bench '^BenchmarkCreatePatchBuffers$' -benchmem -cpu=1 -benchtime=300ms
+```
+
+| 接口 | 耗时 | B/op | allocs/op |
+| --- | ---: | ---: | ---: |
+| `CreatePatchBytes` | 579.43 µs | 552856 | 94 |
+| `Parser.CreatePatchBytesInto` | 426.32 µs | 124960 | 36 |
+| `CreateMergePatchBytes` | 573.55 µs | 553016 | 94 |
+| `Parser.CreateMergePatchBytesInto` | 427.67 µs | 125224 | 39 |
+
 ## 复用 Reader 输入缓冲区
 
 Go 1.28rc1，Linux amd64，单线程。`BenchmarkDecodeReader` 在预热后重复读取

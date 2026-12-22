@@ -28,11 +28,25 @@ func createPatchJSON(before, after string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
+	return encodeMergePatch(nil, left, right)
+}
+
+// CreateMergePatchBytesInto generates an RFC 7396 patch like [CreateMergePatchBytes],
+// with the same buffer and input ownership rules as [Parser.CreatePatchBytesInto].
+func (p *Parser) CreateMergePatchBytesInto(dst, before, after []byte) ([]byte, error) {
+	left, right, err := p.parseDiffBytes(before, after)
+	if err != nil {
+		return nil, err
+	}
+	return encodeMergePatch(dst[:0], left, right)
+}
+
+func encodeMergePatch(dst []byte, left, right *Value) ([]byte, error) {
 	patch, err := buildMergePatch(left, right)
 	if err != nil {
 		return nil, err
 	}
-	return patch.MarshalTo(nil)
+	return patch.MarshalTo(dst)
 }
 
 // CreateMergePatch returns an independent patch for [Value.MergePatch].

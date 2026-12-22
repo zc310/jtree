@@ -1,9 +1,6 @@
 package jtree
 
-import (
-	"fmt"
-	"sort"
-)
+import "sort"
 
 // Diff returns ordered changes that transform before into after using [Edit].
 // It ignores whitespace, object order and string escape spelling. Number
@@ -19,15 +16,12 @@ func Diff(before, after string) ([]Change, error) {
 }
 
 func parseDiffInputs(before, after string) (*Value, *Value, error) {
-	left, err := Parse(before)
-	if err != nil {
-		return nil, nil, fmt.Errorf("jtree: diff source: %w", err)
-	}
-	right, err := Parse(after)
-	if err != nil {
-		return nil, nil, fmt.Errorf("jtree: diff target: %w", err)
-	}
-	return left, right, nil
+	return parsePair(nil, before, after, "diff source", "diff target")
+}
+
+func (p *Parser) parseDiffBytes(before, after []byte) (*Value, *Value, error) {
+	a, b := p.copyPair(before, after)
+	return parsePair(p, a, b, "diff source", "diff target")
 }
 
 // DiffBytes is like [Diff]. The caller may reuse both inputs after it returns.
