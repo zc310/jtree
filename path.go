@@ -1,7 +1,6 @@
 package jtree
 
 import (
-	"encoding/json"
 	"fmt"
 	"strconv"
 	"unicode/utf8"
@@ -431,25 +430,12 @@ func parseBracket(path string, start int) (pathPart, int, error) {
 		return pathPart{index: int(path[i] - '0'), isIndex: true}, i + 2, nil
 	}
 	if path[i] == '"' {
-		quoteStart := i
-		i++
-		for i < len(path) && path[i] != '"' {
-			if path[i] == '\\' {
-				i++
-				if i >= len(path) {
-					return pathPart{}, 0, pathError(path, start)
-				}
-			}
-			i++
-		}
-		if i >= len(path) {
-			return pathPart{}, 0, pathError(path, start)
-		}
-		var key string
-		if err := json.Unmarshal([]byte(path[quoteStart:i+1]), &key); err != nil {
+		p := jsonParser{data: path, pos: i}
+		key, err := p.parseString()
+		if err != nil {
 			return pathPart{}, 0, fmt.Errorf("%w at byte %d: %v", ErrInvalidPath, start, err)
 		}
-		i++
+		i = p.pos
 		if i >= len(path) || path[i] != ']' {
 			return pathPart{}, 0, pathError(path, i)
 		}

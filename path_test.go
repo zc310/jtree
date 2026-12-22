@@ -1,10 +1,57 @@
 package jtree
 
 import (
+	"encoding/json"
 	"errors"
 	"math"
 	"testing"
+	"unicode/utf8"
 )
+
+func BenchmarkQuotedPath(b *testing.B) {
+	v, err := Parse(`{"a.b":1,"a\"b":2,"中文":3}`)
+	if err != nil {
+		b.Fatal(err)
+	}
+	for _, tc := range []struct{ name, path string }{
+		{"Plain", `["a.b"]`}, {"Quote", `["a\"b"]`}, {"Chinese", `["中文"]`},
+		{"Unicode", `["\u4e2d\u6587"]`},
+	} {
+		b.Run(tc.name, func(b *testing.B) {
+			b.ReportAllocs()
+			for i := 0; i < b.N; i++ {
+				if _, ok, err := v.Get(tc.path); err != nil || !ok {
+					b.Fatal(tc.path, err)
+				}
+			}
+		})
+	}
+}
+
+func FuzzQuotedPath(f *testing.F) {
+	for _, s := range []string{"", `a.b`, `a\"b`, `\\`, `中][文`, `\uD83D\uDE00`, `\udfff`, `\q`, "\xff", "\n"} {
+		f.Add(s)
+	}
+	f.Fuzz(func(t *testing.T, s string) {
+		raw := `"` + s + `"`
+		var want string
+		valid := utf8.ValidString(raw) && json.Unmarshal([]byte(raw), &want) == nil
+		parts, err := parsePath("["+raw+"]", nil)
+		if !valid {
+			// A closing quote can introduce further valid path segments.
+			if err == nil && len(parts) > 1 {
+				return
+			}
+			if !errors.Is(err, ErrInvalidPath) {
+				t.Fatalf("invalid key %q: %v", raw, err)
+			}
+			return
+		}
+		if err != nil || len(parts) != 1 || parts[0].isIndex || parts[0].key != want {
+			t.Fatalf("%q: got %v, %v; want %q", raw, parts, err, want)
+		}
+	})
+}
 
 func TestNegativePathIndexes(t *testing.T) {
 	v, err := Parse(`[[1],[2,3]]`)

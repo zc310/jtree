@@ -164,6 +164,22 @@ go test -run '^$' -bench '^BenchmarkBorrowedTextSlice$' -benchmem -cpu=1 -bencht
 | `[]string` | 1484 ns | 1278 ns | 2320 → 2304 | 100 → 2 |
 | `[]json.Number` | 1947 ns | 1525 ns | 3376 → 2816 | 101 → 2 |
 
+### 带引号的路径
+
+Go 1.28rc1，Linux amd64，单线程，前后各测一次。`Value.Get` 每次解析路径并
+查找已有对象中的一个字段，计时不含文档解析。未使用预编译路径。
+
+```sh
+go test -run '^$' -bench '^BenchmarkQuotedPath$' -cpu=1 -benchtime=250ms
+```
+
+| 路径 | 优化前 | 复用字符串解析逻辑后 | 分配次数（前 → 后） |
+| --- | ---: | ---: | ---: |
+| `["a.b"]` | 182.2 ns | 31.90 ns | 2 → 0 |
+| `["a\"b"]` | 223.8 ns | 66.81 ns | 3 → 1 |
+| `["中文"]` | 210.5 ns | 38.55 ns | 2 → 0 |
+| `["\u4e2d\u6587"]` | 289.4 ns | 88.40 ns | 3 → 1 |
+
 ## 复用 Reader 输入缓冲区
 
 Go 1.28rc1，Linux amd64，单线程。`BenchmarkDecodeReader` 在预热后重复读取
