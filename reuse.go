@@ -7,8 +7,8 @@ import (
 )
 
 // Parser reuses storage across JSON and XML documents. Its zero value is ready to use.
-// A returned tree and all its nodes are valid only until the next parsing
-// call, even if that call fails. Clone nodes before keeping them.
+// A returned tree and all its nodes are valid only until Reset, Release or
+// the next parsing call, even if that call fails. Clone nodes before keeping them.
 // Do not copy a Parser after first use or use it concurrently.
 type Parser struct {
 	input      bytes.Buffer // shared by byte, reader and stream parsing
@@ -18,6 +18,21 @@ type Parser struct {
 	arrays     []arrayCache // in opening bracket order
 	usedArrays int
 	layouts    [16]*objectLayout
+}
+
+// Reset invalidates the last tree and clears its node references while
+// retaining allocated storage and learned object layouts for reuse.
+// Parsing already resets the tree; use Reset before leaving a parser idle.
+// It does not erase the bytes in the input buffer.
+func (p *Parser) Reset() {
+	p.reset()
+	p.input.Reset()
+}
+
+// Release invalidates the last tree and drops all cached storage, returning
+// p to its ready-to-use zero value. It does not force garbage collection.
+func (p *Parser) Release() {
+	*p = Parser{}
 }
 
 // Keep up to two bounded layouts per nesting level. A token includes the
