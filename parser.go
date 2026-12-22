@@ -154,9 +154,14 @@ retry:
 	}
 }
 
+func (p *jsonParser) depthExceeded(depth int) bool {
+	return depth >= jsonMaxNestingDepth ||
+		(p.reuse != nil && p.reuse.maxDepth != 0 && depth >= p.reuse.maxDepth)
+}
+
 func (p *jsonParser) parseObject(depth int) (*Value, error) {
-	if depth >= jsonMaxNestingDepth {
-		return nil, p.errorf("exceeded max nesting depth")
+	if p.depthExceeded(depth) {
+		return nil, fmt.Errorf("jtree: decode JSON at byte %d: %w", p.pos, ErrDepthLimit)
 	}
 	p.pos++ // opening brace
 	p.skipSpace()
@@ -361,8 +366,8 @@ func (p *jsonParser) smallObject(small fields) *Value {
 }
 
 func (p *jsonParser) parseArray(depth int) (*Value, error) {
-	if depth >= jsonMaxNestingDepth {
-		return nil, p.errorf("exceeded max nesting depth")
+	if p.depthExceeded(depth) {
+		return nil, fmt.Errorf("jtree: decode JSON at byte %d: %w", p.pos, ErrDepthLimit)
 	}
 	p.pos++ // opening bracket
 	p.skipSpace()

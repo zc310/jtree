@@ -639,6 +639,34 @@ process(v)
 限制只针对输入字节数，解析后的节点和缓冲区可能占用更多内存。
 `p.DecodeLimit` 与 `p.Decode` 一样会使上次解析结果失效，即使本次读取失败。
 
+## 限制 JSON 嵌套深度
+
+`Parser.SetMaxDepth` 可以和输入字节上限一起使用：
+
+```go
+var p jtree.Parser
+if err := p.SetMaxDepth(64); err != nil {
+    return err
+}
+v, err := p.DecodeLimit(reader, 1<<20)
+if errors.Is(err, jtree.ErrDepthLimit) {
+    return fmt.Errorf("JSON 嵌套超过 64 层: %w", err)
+}
+if err != nil {
+    return err
+}
+process(v)
+```
+
+每个对象或数组计一层，标量不增加深度。例如 `{"a":[0]}` 深度为 2。
+可设置 1～10000，传 0 恢复默认上限 10000。非法设置返回错误并保留原配置。
+`p.Reset()` 保留此设置，`p.Release()` 恢复默认值。该设置只影响此解析器
+后续的 JSON 读取，不影响 XML 和包级函数。
+
+`p.DecodeArray` 的外层数组计一层，`p.DecodeEach` 对每个值单独计数。
+流式读取先由标准库识别完整元素，再检查自定义深度；过深的元素不会传入回调，
+已完成的回调不会回滚。深度限制不能替代输入大小限制。
+
 ## 流式读取
 
 `DecodeArray` 从 `io.Reader` 逐项读取一个顶层数组，结束后只允许空白。

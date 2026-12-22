@@ -2,6 +2,8 @@ package jtree
 
 import (
 	"bytes"
+	"errors"
+	"fmt"
 	"strings"
 	"unsafe"
 )
@@ -17,11 +19,28 @@ type Parser struct {
 	headers    blocks[fields]
 	arrays     []arrayCache // in opening bracket order
 	usedArrays int
+	maxDepth   int
 	layouts    [16]*objectLayout
 }
 
+// ErrDepthLimit indicates that the JSON parser encountered a container
+// deeper than the permitted nesting depth.
+var ErrDepthLimit = errors.New("exceeded max nesting depth")
+
+// SetMaxDepth limits nesting for subsequent JSON parsing calls, including
+// stream elements. Each array or object counts as one level, including the
+// outer array in DecodeArray. Zero restores the default of 10000.
+// Invalid limits leave the previous setting unchanged. XML is unaffected.
+func (p *Parser) SetMaxDepth(limit int) error {
+	if limit < 0 || limit > jsonMaxNestingDepth {
+		return fmt.Errorf("jtree: JSON depth limit must be between 0 and %d", jsonMaxNestingDepth)
+	}
+	p.maxDepth = limit
+	return nil
+}
+
 // Reset invalidates the last tree and clears its node references while
-// retaining allocated storage and learned object layouts for reuse.
+// retaining allocated storage, learned object layouts and the depth limit.
 // Parsing already resets the tree; use Reset before leaving a parser idle.
 // It does not erase the bytes in the input buffer.
 func (p *Parser) Reset() {
@@ -30,7 +49,8 @@ func (p *Parser) Reset() {
 }
 
 // Release invalidates the last tree and drops all cached storage, returning
-// p to its ready-to-use zero value. It does not force garbage collection.
+// p to its ready-to-use zero value, including the default depth limit.
+// It does not force garbage collection.
 func (p *Parser) Release() {
 	*p = Parser{}
 }
