@@ -48,18 +48,28 @@ func decodeEscapes(s string) []byte {
 		if c != 'u' {
 			return nil
 		}
-		r, ok := hexQuad(s)
-		if !ok {
+		r, n := unicodeEscape(s)
+		if n == 0 {
 			return nil
 		}
-		s = s[4:]
-		if r >= 0xd800 && r <= 0xdbff && strings.HasPrefix(s, `\u`) {
-			if low, ok := hexQuad(s[2:]); ok && low >= 0xdc00 && low <= 0xdfff {
-				r = utf16.DecodeRune(r, low)
-				s = s[6:]
-			}
-		}
-		// AppendRune replaces any remaining surrogate with RuneError.
+		s = s[n:]
 		out = utf8.AppendRune(out, r)
 	}
+}
+
+// unicodeEscape consumes the digits following \u and an optional low surrogate.
+func unicodeEscape(s string) (rune, int) {
+	r, ok := hexQuad(s)
+	if !ok {
+		return 0, 0
+	}
+	if !utf16.IsSurrogate(r) {
+		return r, 4
+	}
+	if r <= 0xdbff && strings.HasPrefix(s[4:], `\u`) {
+		if low, ok := hexQuad(s[6:]); ok && low >= 0xdc00 && low <= 0xdfff {
+			return utf16.DecodeRune(r, low), 10
+		}
+	}
+	return utf8.RuneError, 4
 }

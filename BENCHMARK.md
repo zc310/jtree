@@ -56,6 +56,21 @@ go test -run '^$' -bench '^Benchmark(QuickEscapes|UnicodeArray|SmallMapMarshal)$
 
 无效 UTF-8 仍由标准库处理。map 存储的对象超过 8 个字段时仍会分配键名切片。
 
+### 快速查找转义键名
+
+Go 1.28rc1，Linux amd64，单线程。`Exists` 在 100 个字段中查找最后一项，
+优化前测量一次，优化后取三次中位数。
+
+```sh
+go test -run '^$' -bench '^BenchmarkQuickKeys$' -cpu=1 -benchtime=300ms -count=3
+```
+
+| 键名 | 优化前 | 逐段比较后 | 分配次数（前 → 后） |
+| --- | ---: | ---: | ---: |
+| 普通 ASCII | 1.276 µs | 1.319 µs | 0 → 0 |
+| `\u0066ield99` | 6.351 µs | 2.738 µs | 100 → 0 |
+| `id\ud83d\ude0099` | 8.023 µs | 3.040 µs | 100 → 0 |
+
 ## 复用 Reader 输入缓冲区
 
 Go 1.28rc1，Linux amd64，单线程。`BenchmarkDecodeReader` 在预热后重复读取

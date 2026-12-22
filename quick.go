@@ -199,12 +199,58 @@ func (s *quickScanner) matchKey(key string) bool {
 		s.pos = i + 1
 		return string(s.data[start:i]) == key
 	}
-	raw := s.quoted()
-	if raw == nil {
+	end := quickQuoteEnd(s.data, i)
+	if end < 0 {
 		return false
 	}
-	b := quickUnquote(raw)
-	return b != nil && string(b) == key
+	s.pos = end + 1
+	if i-start > len(key) || string(s.data[start:i]) != key[:i-start] {
+		return false
+	}
+	return matchKeySuffix(readOnlyString(s.data[i:end]), key[i-start:])
+}
+
+// Compare one escape or UTF-8 rune at a time without materializing the key.
+func matchKeySuffix(raw, key string) bool {
+	for len(raw) != 0 {
+		if len(key) == 0 {
+			return false
+		}
+		var r rune
+		var n int
+		switch {
+		case raw[0] == '\\':
+			if len(raw) < 2 {
+				return false
+			}
+			if raw[1] == 'u' {
+				r, n = unicodeEscape(raw[2:])
+				if n == 0 {
+					return false
+				}
+				n += 2
+			} else {
+				r, n = rune(simpleEscape[raw[1]]), 2
+				if r == 0 {
+					return false
+				}
+			}
+		case raw[0] >= utf8.RuneSelf:
+			r, n = utf8.DecodeRuneInString(raw)
+		default:
+			if raw[0] != key[0] {
+				return false
+			}
+			raw, key = raw[1:], key[1:]
+			continue
+		}
+		got, size := utf8.DecodeRuneInString(key)
+		if got != r || (got == utf8.RuneError && size == 1) {
+			return false
+		}
+		raw, key = raw[n:], key[size:]
+	}
+	return len(key) == 0
 }
 
 var quickStructural = [256]bool{'"': true, '[': true, ']': true, '{': true, '}': true}

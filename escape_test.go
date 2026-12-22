@@ -2,9 +2,74 @@ package jtree
 
 import (
 	"encoding/json"
+	"strconv"
 	"strings"
 	"testing"
 )
+
+func TestQuickKeyAllocations(t *testing.T) {
+	data := []byte(`{"\u0061":1,"id\ud83d\ude00":2,"中\n文":3}`)
+	if n := testing.AllocsPerRun(100, func() {
+		if !Exists(data, "中\n文") {
+			t.Fatal("missing escaped key")
+		}
+	}); n != 0 {
+		t.Fatalf("escaped key lookup allocated %v times", n)
+	}
+}
+
+func FuzzQuickKey(f *testing.F) {
+	for _, s := range []string{`a\u0062`, `a\"\\`, `中\ud800\udc00`, `\u0000`, `\udfff`, "\xff", `x\n`} {
+		f.Add(s, "a")
+	}
+	f.Fuzz(func(t *testing.T, s, other string) {
+		raw := `"` + s + `"`
+		var key string
+		if json.Unmarshal([]byte(raw), &key) != nil {
+			return
+		}
+		data := []byte(`{` + raw + `:1,"end":2}`)
+		for _, k := range []string{key, other, key + "x", "end"} {
+			want := ""
+			if k == key {
+				want = "1"
+			} else if k == "end" {
+				want = "2"
+			}
+			if got := string(GetRaw(data, k)); got != want {
+				t.Fatalf("%q key %q: got %q want %q", data, k, got, want)
+			}
+		}
+	})
+}
+
+func BenchmarkQuickKeys(b *testing.B) {
+	for _, tc := range []struct{ name, prefix, key string }{
+		{"Plain", `field`, "field99"},
+		{"Escaped", `\u0066ield`, "field99"},
+		{"Surrogate", `id\ud83d\ude00`, "id😀99"},
+	} {
+		b.Run(tc.name, func(b *testing.B) {
+			var doc strings.Builder
+			doc.WriteByte('{')
+			for i := 0; i < 100; i++ {
+				if i != 0 {
+					doc.WriteByte(',')
+				}
+				doc.WriteString(`"` + tc.prefix + strconv.Itoa(i) + `":1`)
+			}
+			doc.WriteByte('}')
+			data := []byte(doc.String())
+			b.ReportAllocs()
+			b.ResetTimer()
+			for i := 0; i < b.N; i++ {
+				if !Exists(data, tc.key) {
+					b.Fatal("missing key")
+				}
+			}
+		})
+	}
+}
 
 func BenchmarkQuickEscapes(b *testing.B) {
 	for _, tc := range []struct{ name, raw string }{
