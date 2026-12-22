@@ -1,11 +1,25 @@
 package jtree_test
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 
 	"github.com/zc310/jtree"
 )
+
+func ExampleDecodeLimit() {
+	v, err := jtree.DecodeLimit(strings.NewReader(`{"id":42}`), 1024)
+	if err != nil {
+		panic(err)
+	}
+	fmt.Println(v.GetInt("id"))
+	_, err = jtree.DecodeLimit(strings.NewReader("12"), 1)
+	fmt.Println(errors.Is(err, jtree.ErrInputLimit))
+	// Output:
+	// 42
+	// true
+}
 
 func Example() {
 	obj := jtree.NewObject()

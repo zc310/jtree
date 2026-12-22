@@ -616,6 +616,29 @@ JSON 数字以 `json.Number` 保存，解析时不会先转成 `float64`。`Numb
 - 请通过 `*Value` 传递，不要按值复制 `Value`。并发修改，或者同时读取和修改
   同一棵树时，需要由调用方同步。
 
+## 限制单份 JSON 的输入大小
+
+`DecodeLimit(reader, maxBytes)` 和 `p.DecodeLimit(reader, maxBytes)` 接受 `int64`
+字节上限，包含前后空白。以下示例限制为 1 MiB：
+
+```go
+v, err := jtree.DecodeLimit(reader, 1<<20)
+if errors.Is(err, jtree.ErrInputLimit) {
+    return fmt.Errorf("JSON 超过 1 MiB: %w", err)
+}
+if err != nil {
+    return err
+}
+process(v)
+```
+
+上限不能为负。恰好达到上限时仍需确认 EOF；超限时最多多读一个字节，
+返回 `nil` 和可用 `errors.Is` 判断的 `ErrInputLimit`。例如输入 `12`、上限
+为 1 时会报超限，避免误把 `1` 当作完整文档。超限后不会读完剩余输入。
+
+限制只针对输入字节数，解析后的节点和缓冲区可能占用更多内存。
+`p.DecodeLimit` 与 `p.Decode` 一样会使上次解析结果失效，即使本次读取失败。
+
 ## 流式读取
 
 `DecodeArray` 从 `io.Reader` 逐项读取一个顶层数组，结束后只允许空白。
