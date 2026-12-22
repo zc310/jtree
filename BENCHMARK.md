@@ -71,6 +71,20 @@ go test -run '^$' -bench '^BenchmarkQuickKeys$' -cpu=1 -benchtime=300ms -count=3
 | `\u0066ield99` | 6.351 µs | 2.738 µs | 100 → 0 |
 | `id\ud83d\ude0099` | 8.023 µs | 3.040 µs | 100 → 0 |
 
+### 快速查找时跳过标量
+
+继续使用 `BenchmarkQuickKeys` 查找第 100 个字段，Go 1.28rc1，Linux amd64，
+`-cpu=1 -benchtime=250ms`，前后各测一次。全部样本均为 0 B/op。
+
+| 样本 | 优化前 | 优化后 |
+| --- | ---: | ---: |
+| ASCII 键，值为 `1` | 1321 ns | 1195 ns |
+| ASCII 键，十位整数，带空白 | 1897 ns | 1764 ns |
+| ASCII 键，十位整数，紧凑格式 | 1816 ns | 1604 ns |
+| ASCII 键，值为 `"abc"` | 1839 ns | 1311 ns |
+| Unicode 转义键 | 2751 ns | 2633 ns |
+| 代理对键 | 2947 ns | 2991 ns |
+
 ## 复用 Reader 输入缓冲区
 
 Go 1.28rc1，Linux amd64，单线程。`BenchmarkDecodeReader` 在预热后重复读取

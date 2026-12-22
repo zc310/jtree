@@ -5,6 +5,22 @@ import (
 	"testing"
 )
 
+func TestQuickPrimitiveBoundaries(t *testing.T) {
+	for n := 0; n <= 16; n++ {
+		prefix := strings.Repeat("x", n)
+		for _, tail := range []string{``, `\"`, `\\`, `\\\"`, `\",`, `中`} {
+			raw := `"` + prefix + tail + `"`
+			doc := []byte("{\n\t\"first\" : " + raw + " ,\r\n\"last\": -1.23e+4 }")
+			if string(GetRaw(doc, "first")) != raw || string(GetRaw(doc, "last")) != "-1.23e+4" {
+				t.Fatalf("incorrect token boundary in %q", doc)
+			}
+			if Exists([]byte(raw[:len(raw)-1])) {
+				t.Fatalf("accepted truncated string %q", raw)
+			}
+		}
+	}
+}
+
 func TestQuickQuoteBoundary(t *testing.T) {
 	for n := 0; n <= 32; n++ {
 		prefix := strings.Repeat("x", n)

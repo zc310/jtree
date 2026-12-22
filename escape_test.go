@@ -44,10 +44,13 @@ func FuzzQuickKey(f *testing.F) {
 }
 
 func BenchmarkQuickKeys(b *testing.B) {
-	for _, tc := range []struct{ name, prefix, key string }{
-		{"Plain", `field`, "field99"},
-		{"Escaped", `\u0066ield`, "field99"},
-		{"Surrogate", `id\ud83d\ude00`, "id😀99"},
+	for _, tc := range []struct{ name, prefix, key, value string }{
+		{"Plain", `field`, "field99", `:1`},
+		{"Spaced", `field`, "field99", " : 1234567890 \n"},
+		{"Number", `field`, "field99", `:1234567890`},
+		{"String", `field`, "field99", `:"abc"`},
+		{"Escaped", `\u0066ield`, "field99", `:1`},
+		{"Surrogate", `id\ud83d\ude00`, "id😀99", `:1`},
 	} {
 		b.Run(tc.name, func(b *testing.B) {
 			var doc strings.Builder
@@ -56,7 +59,7 @@ func BenchmarkQuickKeys(b *testing.B) {
 				if i != 0 {
 					doc.WriteByte(',')
 				}
-				doc.WriteString(`"` + tc.prefix + strconv.Itoa(i) + `":1`)
+				doc.WriteString(`"` + tc.prefix + strconv.Itoa(i) + `"` + tc.value)
 			}
 			doc.WriteByte('}')
 			data := []byte(doc.String())

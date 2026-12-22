@@ -148,12 +148,12 @@ type quickScanner struct {
 
 func (s *quickScanner) next() byte {
 	i := s.pos
-	for i < len(s.data) && s.data[i] <= ' ' {
+	for i < len(s.data) {
+		if c := s.data[i]; c > ' ' {
+			return c
+		}
 		i++
-	}
-	s.pos = i
-	if i < len(s.data) {
-		return s.data[i]
+		s.pos = i
 	}
 	return 0
 }
@@ -192,6 +192,10 @@ func quickQuoteEnd(data []byte, from int) int {
 func (s *quickScanner) matchKey(key string) bool {
 	start := s.pos + 1
 	i := start
+	for i <= len(s.data)-4 && plainStringByte[s.data[i]] && plainStringByte[s.data[i+1]] &&
+		plainStringByte[s.data[i+2]] && plainStringByte[s.data[i+3]] {
+		i += 4
+	}
 	for i < len(s.data) && plainStringByte[s.data[i]] {
 		i++
 	}
@@ -302,17 +306,35 @@ func (s *quickScanner) skipScalar(from, depth, level int) bool {
 	return false
 }
 
+var quickDelimiter = func() [256]bool {
+	d := [256]bool{',': true, ']': true, '}': true}
+	for i := 0; i <= ' '; i++ {
+		d[i] = true
+	}
+	return d
+}()
+
 // The caller has already skipped whitespace and ruled out containers.
 func (s *quickScanner) skipPrimitive(c byte) bool {
 	if c == '"' {
-		return s.quoted() != nil
+		// Avoid a full quote search for short, unescaped string values.
+		i := s.pos + 1
+		for i < len(s.data) && i-s.pos <= 8 && s.data[i] != '\\' {
+			if s.data[i] == '"' {
+				s.pos = i + 1
+				return true
+			}
+			i++
+		}
+		end := quickQuoteEnd(s.data, i)
+		if end < 0 {
+			return false
+		}
+		s.pos = end + 1
+		return true
 	}
 	i := s.pos
-	for i < len(s.data) {
-		b := s.data[i]
-		if b <= ' ' || b == ',' || b == ']' || b == '}' {
-			break
-		}
+	for i < len(s.data) && !quickDelimiter[s.data[i]] {
 		i++
 	}
 	if i == s.pos {
