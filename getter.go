@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"reflect"
 	"strconv"
+	"strings"
 )
 
 // GetInt reads an integer at path, defaulting as described by Get.
@@ -107,14 +108,7 @@ func readInto[T any](v *Value, dst *T) bool {
 	case *float64:
 		return readFloat(v, out, 64)
 	case *json.Number:
-		if v.kind == KindString {
-			// encoding/json also accepts strings containing exactly one
-			// JSON number, without surrounding whitespace.
-			p := jsonParser{data: v.text}
-			if len(p.data) == 0 || p.scanNumber() != nil || p.pos != len(p.data) {
-				return false
-			}
-		} else if v.kind != KindNumber {
+		if !isNumberText(v) {
 			return false
 		}
 		*out = json.Number(v.ownedString(v.text))
@@ -162,9 +156,9 @@ func readInto[T any](v *Value, dst *T) bool {
 	case *[]float64:
 		return readSlice(v, out)
 	case *[]json.Number:
-		return readSlice(v, out)
+		return readTextSlice(v, out, KindNumber)
 	case *[]string:
-		return readSlice(v, out)
+		return readTextSlice(v, out, KindString)
 	case *[]bool:
 		return readSlice(v, out)
 	}
@@ -197,6 +191,40 @@ func readInto[T any](v *Value, dst *T) bool {
 		return false
 	}
 	*dst = decoded
+	return true
+}
+
+// encoding/json also accepts strings containing exactly one JSON number.
+func isNumberText(v *Value) bool {
+	if v.kind != KindString {
+		return v.kind == KindNumber
+	}
+	p := jsonParser{data: v.text}
+	return len(p.data) != 0 && p.scanNumber() == nil && p.pos == len(p.data)
+}
+
+func readTextSlice[T string | json.Number](v *Value, dst *[]T, kind Kind) bool {
+	if v.kind != KindArray {
+		return false
+	}
+	items := v.data.([]*Value)
+	// Validate before allocating and size only the first bounded text block.
+	size := 0
+	for _, item := range items {
+		if item.kind != kind && (kind != KindNumber || !isNumberText(item)) {
+			return false
+		}
+		if item.borrowed && size < textBlockLimit && len(item.text) <= packedTextLimit {
+			size += len(item.text)
+		}
+	}
+	var buf strings.Builder
+	buf.Grow(minInt(size, textBlockLimit))
+	result := make([]T, len(items))
+	for i, item := range items {
+		result[i] = T(cloneText(item, item.text, &buf))
+	}
+	*dst = result
 	return true
 }
 

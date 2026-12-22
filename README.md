@@ -205,6 +205,8 @@ for _, item := range obj.GetArray("items") {
 例如 `"42"`，不接受 `" 42"` 或 `"01"`。只允许数字节点时请用 `v.Number()`。
 从 `Parse` 得到的树读取时，数字文本可能引用整份输入；从 `Parser.ParseBytes`
 或 `Parser.Decode` 的可复用缓冲区读取时会复制文本，返回值可跨解析调用保留。
+读取 `[]string` 或 `[]json.Number` 时，需复制的短文本共享最多 4 KiB 的存储块，
+超过 1 KiB 的单项独立复制。保留其中一项可能同时保留它所在的存储块。
 
 需要区分失败原因时，`Get(path)` 返回 `(*Value, found, error)`：
 

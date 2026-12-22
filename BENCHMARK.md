@@ -150,6 +150,20 @@ go test -run '^$' -bench '^BenchmarkGetNumber$' -benchmem -cpu=1 -benchtime=250m
 | `json.Number` | 260.7 ns | 12.60 ns | 64 → 0 | 3 → 0 |
 | `[]json.Number` | 11322 ns | 764.2 ns | 9400 → 1792 | 118 → 1 |
 
+### 从复用解析器读取文本切片
+
+Go 1.28rc1，Linux amd64，单线程，前后各测一次。`Parser.ParseBytes` 在计时前
+完成。字符串数组包含 99 个 `"alpha"` 和一个空字符串；数字样本同上。
+
+```sh
+go test -run '^$' -bench '^BenchmarkBorrowedTextSlice$' -benchmem -cpu=1 -benchtime=250ms
+```
+
+| 目标类型 | 逐项复制 | 分块复制 | B/op（前 → 后） | 分配次数（前 → 后） |
+| --- | ---: | ---: | ---: | ---: |
+| `[]string` | 1484 ns | 1278 ns | 2320 → 2304 | 100 → 2 |
+| `[]json.Number` | 1947 ns | 1525 ns | 3376 → 2816 | 101 → 2 |
+
 ## 复用 Reader 输入缓冲区
 
 Go 1.28rc1，Linux amd64，单线程。`BenchmarkDecodeReader` 在预热后重复读取

@@ -8,6 +8,62 @@ import (
 	"testing"
 )
 
+func TestBorrowedTextBlocks(t *testing.T) {
+	want := []string{"", "a\nb", "中文", strings.Repeat("x", packedTextLimit+1)}
+	for i := 0; i < 20; i++ {
+		want = append(want, strings.Repeat(string(rune('a'+i)), 513))
+	}
+	doc, err := json.Marshal(want)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var p Parser
+	v, err := p.ParseBytes(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := v.Append("owned"); err != nil {
+		t.Fatal(err)
+	}
+	want = append(want, "owned")
+	got := Get[[]string](v, "")
+	if _, err := p.Decode(strings.NewReader(strings.Repeat(" ", len(doc)-1) + "0")); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatal("text changed after reusing the input buffer")
+	}
+	for _, s := range []string{`["a",null]`, `["a",1]`, `["a",{}]`} {
+		if Get[[]string](mustParse(t, s), "") != nil {
+			t.Fatalf("accepted %s as []string", s)
+		}
+	}
+}
+
+func BenchmarkBorrowedTextSlice(b *testing.B) {
+	var p Parser
+	doc := `{"names":[` + strings.Repeat(`"alpha",`, 99) + `""],"ids":[` +
+		strings.Repeat(`1.2500e+10,`, 99) + `-0]}`
+	v, err := p.ParseBytes([]byte(doc))
+	if err != nil {
+		b.Fatal(err)
+	}
+	b.Run("Strings", func(b *testing.B) {
+		for i := 0; i < b.N; i++ {
+			if len(Get[[]string](v, "names")) != 100 {
+				b.Fatal("bad names")
+			}
+		}
+	})
+	b.Run("Numbers", func(b *testing.B) {
+		for i := 0; i < b.N; i++ {
+			if len(Get[[]json.Number](v, "ids")) != 100 {
+				b.Fatal("bad ids")
+			}
+		}
+	})
+}
+
 func BenchmarkGetNumber(b *testing.B) {
 	v, err := Parse(`{"id":18446744073709551616,"xs":[` + strings.Repeat("1.2500e+10,", 99) + `-0]}`)
 	if err != nil {

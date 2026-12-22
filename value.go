@@ -391,6 +391,11 @@ func (v *Value) Clone() *Value {
 	return cloneValue(v, make(map[*Value]*Value), &text)
 }
 
+const (
+	packedTextLimit = 1024
+	textBlockLimit  = 4096
+)
+
 // Pack short borrowed strings together. Limit the backing storage retained
 // by any single extracted string, and copy long strings separately.
 func cloneText(v *Value, s string, buf *strings.Builder) string {
@@ -400,11 +405,11 @@ func cloneText(v *Value, s string, buf *strings.Builder) string {
 	if len(s) == 0 {
 		return ""
 	}
-	if len(s) > 1024 {
+	if len(s) > packedTextLimit {
 		return strings.Clone(s)
 	}
 	if buf.Cap()-buf.Len() < len(s) {
-		size := minInt(4096, maxInt(16, 2*buf.Cap()))
+		size := minInt(textBlockLimit, maxInt(16, 2*buf.Cap()))
 		buf.Reset()
 		buf.Grow(maxInt(size, len(s)))
 	}
