@@ -12,7 +12,7 @@ func Diff(before, after string) ([]Change, error) {
 		return nil, err
 	}
 	// Parsed trees are acyclic and private to this call.
-	return diffTrees(left, right, false), nil
+	return diffTrees(nil, left, right, false), nil
 }
 
 func parseDiffInputs(before, after string) (*Value, *Value, error) {
@@ -29,13 +29,30 @@ func DiffBytes(before, after []byte) ([]Change, error) {
 	return Diff(string(before), string(after))
 }
 
+// DiffBytesInto compares two complete documents like [DiffBytes], reusing p
+// and replacing dst's contents. Use the returned slice; it may have grown.
+// Changes survive reuse of p and both input buffers. Copy the slice before
+// reusing dst to retain an earlier result. On error dst is unchanged.
+func (p *Parser) DiffBytesInto(dst []Change, before, after []byte) ([]Change, error) {
+	left, right, err := p.parseDiffBytes(before, after)
+	if err != nil {
+		return nil, err
+	}
+	changes := diffTrees(dst[:0], left, right, true)
+	// A shorter result must not keep old replacement subtrees alive.
+	for i := len(changes); i < len(dst); i++ {
+		dst[i] = Change{}
+	}
+	return changes, nil
+}
+
 // Diff compares v with target using [Diff] rules. The changes are independent
 // of both trees, including trees borrowed from a reusable [Parser].
 func (v *Value) Diff(target *Value) ([]Change, error) {
 	if err := validateDiffInputs(v, target); err != nil {
 		return nil, err
 	}
-	return diffTrees(v, target, true), nil
+	return diffTrees(nil, v, target, true), nil
 }
 
 func validateDiffInputs(v, target *Value) error {
@@ -55,8 +72,8 @@ type differ struct {
 	patch    *patchWriter
 }
 
-func diffTrees(left, right *Value, snapshot bool) []Change {
-	d := differ{snapshot: snapshot}
+func diffTrees(dst []Change, left, right *Value, snapshot bool) []Change {
+	d := differ{changes: dst, snapshot: snapshot}
 	var buf [128]byte
 	d.compare(buf[:0], left, right)
 	return d.changes

@@ -57,6 +57,69 @@ func diffObjectDocs() (string, string) {
 	return before, after
 }
 
+func BenchmarkDiffBuffers(b *testing.B) {
+	a, z := diffObjectDocs()
+	before, after := []byte(a), []byte(z)
+	for _, mode := range []string{"DiffBytes", "DiffBytesInto"} {
+		b.Run(mode, func(b *testing.B) {
+			var p Parser
+			dst, err := p.DiffBytesInto(nil, before, after)
+			if err != nil {
+				b.Fatal(err)
+			}
+			b.ReportAllocs()
+			b.ResetTimer()
+			for i := 0; i < b.N; i++ {
+				if mode == "DiffBytes" {
+					dst, err = DiffBytes(before, after)
+				} else {
+					dst, err = p.DiffBytesInto(dst, before, after)
+				}
+				if err != nil || len(dst) != 1 {
+					b.Fatal(err)
+				}
+			}
+		})
+	}
+}
+
+func TestDiffBytesInto(t *testing.T) {
+	const before = `{"a":[1,3],"remove":1}`
+	const after = `{"a":[1,{"label":"two"},3],"b.c":[{"id":42}]}`
+	var p Parser
+	dst := make([]Change, 0, 4)
+	a, b := []byte(before), []byte(after)
+	changes, err := p.DiffBytesInto(dst, a, b)
+	if err != nil || len(changes) != 3 || &changes[0] != &dst[:1][0] {
+		t.Fatalf("reuse: %v, %v", changes, err)
+	}
+	a[0], b[0] = '!', '!'
+	saved := append([]Change(nil), changes...)
+	if err := p.SetMaxDepth(1); err != nil {
+		t.Fatal(err)
+	}
+	for _, pair := range [][2]string{{`{}`, `[] []`}, {`[[]]`, `[]`}, {`[]`, `[{}]`}} {
+		if got, err := p.DiffBytesInto(changes, []byte(pair[0]), []byte(pair[1])); got != nil || err == nil {
+			t.Fatalf("invalid pair %v: %v, %v", pair, got, err)
+		}
+		checkDiff(t, before, after, changes)
+	}
+	p.Release()
+	empty, err := p.DiffBytesInto(changes, []byte(before), []byte(before))
+	if err != nil || len(empty) != 0 || cap(empty) != cap(changes) {
+		t.Fatalf("empty diff: %v, %v", empty, err)
+	}
+	for _, old := range changes {
+		if old.op != 0 || old.path != "" || old.values != nil {
+			t.Fatal("retained stale change")
+		}
+	}
+	got, err := p.EditBytesInto(nil, []byte(before), saved...)
+	if err != nil || string(got) != after {
+		t.Fatalf("saved changes: %s, %v", got, err)
+	}
+}
+
 func BenchmarkCreatePatchBuffers(b *testing.B) {
 	a, z := diffObjectDocs()
 	before, after := []byte(a), []byte(z)
@@ -312,5 +375,16 @@ func FuzzDiffRoundTrip(f *testing.F) {
 			t.Fatal(err)
 		}
 		checkDiff(t, before, after, changes)
+		var p Parser
+		data := []byte(before)
+		buffered, err := p.DiffBytesInto(nil, data, []byte(after))
+		if err != nil || len(buffered) != len(changes) {
+			t.Fatalf("buffered changes: %v, %v", buffered, err)
+		}
+		got, err := p.EditBytesInto(nil, data, buffered...)
+		want, wantErr := Edit(after)
+		if err != nil || wantErr != nil || string(got) != want {
+			t.Fatalf("buffered round trip: %s, %v; want %s, %v", got, err, want, wantErr)
+		}
 	})
 }

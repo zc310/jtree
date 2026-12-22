@@ -442,6 +442,26 @@ for _, change := range changes {
 text, err := jtree.Edit(before, changes...)
 ```
 
+连续比较多份文档时，`Parser.DiffBytesInto` 可以复用解析器和修改列表：
+
+```go
+var p jtree.Parser
+var changes []jtree.Change
+for i := 1; i < len(versions); i++ {
+    next, err := p.DiffBytesInto(changes, versions[i-1], versions[i])
+    if err != nil {
+        return err
+    }
+    changes = next
+    fmt.Println(len(changes))
+}
+```
+
+直接传入上次返回的切片，无需截成 `[:0]`，这样结果变短时也能清除旧元素的引用。
+输入解析失败时返回 `nil` 和错误，不改写原列表。两个输入分别受 `SetMaxDepth` 限制。
+修改列表可在解析器或输入缓冲区复用后继续使用，包括传给同一解析器的 `EditBytesInto`。
+若要在复用列表前保存结果，可用 `saved := append([]jtree.Change(nil), changes...)`。
+
 没有差异时 `len(changes) == 0`。比较忽略空白、对象字段顺序和等价的字符串
 转义，保留数字写法的差异（例如 `1` 和 `1.0`）。缺失字段和 `null` 有区别。
 数组长度变化时，先保留相同的前缀和后缀，再按下标比较中间的元素。

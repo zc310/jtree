@@ -328,6 +328,22 @@ go test -run '^$' -bench '^BenchmarkCreatePatchBuffers$' -benchmem -cpu=1 -bench
 | `CreateMergePatchBytes` | 573.55 µs | 553016 | 94 |
 | `Parser.CreateMergePatchBytesInto` | 427.67 µs | 125224 | 39 |
 
+### 复用缓冲区生成修改列表
+
+沿用上节的 500 个嵌套对象，仅根字段 `version` 不同。Go 1.28rc1，Linux amd64，
+单线程，各测一次。`DiffBytesInto` 已预热，并复用上次的 `[]Change`。计时包含
+复制和解析输入，以及生成修改列表。复用版会克隆修改涉及的值以便跨解析调用保留；
+变化涉及大子树时，复制成本会增加。
+
+```sh
+go test -run '^$' -bench '^BenchmarkDiffBuffers$' -cpu=1 -benchtime=300ms
+```
+
+| 接口 | 耗时 | B/op | allocs/op |
+| --- | ---: | ---: | ---: |
+| `DiffBytes` | 617.03 µs | 552776 | 92 |
+| `Parser.DiffBytesInto` | 427.62 µs | 124984 | 39 |
+
 ## 复用 Reader 输入缓冲区
 
 Go 1.28rc1，Linux amd64，单线程。`BenchmarkDecodeReader` 在预热后重复读取
