@@ -395,6 +395,31 @@ text, err := jtree.Edit(`{"items":[1],"secret":true}`,
 操作序号和路径，支持 `errors.Is`。失败时 `Edit` 返回空字符串，`EditBytes`
 返回 `nil`，不返回中间结果。自定义 `MarshalJSON` 的外部副作用无法撤销。
 
+### 连续修改多份文档
+
+`Parser.EditBytesInto` 复用解析器缓存和输出切片。每次调用从切片开头写入，
+空间不足时自动扩容，请使用返回的切片。
+
+```go
+var p jtree.Parser
+var dst []byte
+changes := []jtree.Change{jtree.WithSet("active", true), jtree.WithDelete("secret")}
+for _, data := range documents {
+    out, err := p.EditBytesInto(dst, data, changes...)
+    if err != nil {
+        return err
+    }
+    dst = out
+    fmt.Println(string(out))
+}
+```
+
+输入先复制到解析器中，因此可以传入 `p.EditBytesInto(data, data, changes...)`
+覆盖原缓冲区。结果独立于解析器，复用同一输出缓冲区前若需保留结果，请先复制。
+失败返回 `nil`。解析或修改失败时尚未写入输出；序列化失败时缓冲区可能已部分改写。
+该方法遵循 `p.SetMaxDepth` 的输入深度限制，并使上一次解析的树失效。
+自定义 `MarshalJSON` 回调中不要复用同一个解析器。
+
 ## 比较 JSON
 
 `Diff(before, after)` 返回按顺序执行的 `[]jtree.Change`，可交给 `Edit` 或

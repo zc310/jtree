@@ -250,6 +250,21 @@ go test -run '^$' -bench '^BenchmarkBatchPrefix$' -cpu=1 -benchtime=200ms
 最后一组可根据剩余输入的字节数排除过远的负下标。这个上界可能包含嵌套数组
 之后的内容，因此其他越界查询仍可能分配偏移量缓存。
 
+## 批量修改与缓冲区复用
+
+Go 1.28rc1，Linux amd64，单线程，各测一次。输入数组包含 500 个对象和一个
+`null`，修改第一个和最后一个对象的 `id` 后删除末尾 `null`。计时包含输入复制、
+解析、三次修改和序列化。复用版已预热，输出缓冲区容量充足。
+
+```sh
+go test -run '^$' -bench '^BenchmarkBatchBuffers$' -cpu=1 -benchtime=300ms
+```
+
+| 接口 | 耗时 | B/op | allocs/op |
+| --- | ---: | ---: | ---: |
+| `EditBytes` | 96.01 µs | 141296 | 32 |
+| `Parser.EditBytesInto` | 39.48 µs | 632 | 7 |
+
 ## 复用 Reader 输入缓冲区
 
 Go 1.28rc1，Linux amd64，单线程。`BenchmarkDecodeReader` 在预热后重复读取

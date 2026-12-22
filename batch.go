@@ -69,11 +69,29 @@ func EditBytes(data []byte, changes ...Change) ([]byte, error) {
 	return editBatch(string(data), changes)
 }
 
+// EditBytesInto applies changes like [EditBytes], reusing p's parsing storage
+// and replacing dst's contents. Use the returned slice; it may have grown.
+// The input is copied before editing, so dst and data may overlap. The result
+// survives parser reuse. On error the result is nil. As with [Value.MarshalTo],
+// a serialization error may leave partial writes in the destination buffer.
+// Do not reuse p from a custom marshaler invoked by a change.
+func (p *Parser) EditBytesInto(dst, data []byte, changes ...Change) ([]byte, error) {
+	v, err := p.ParseBytes(data)
+	if err != nil {
+		return nil, err
+	}
+	return marshalBatch(dst[:0], v, changes)
+}
+
 func editBatch(text string, changes []Change) ([]byte, error) {
 	v, err := Parse(text)
 	if err != nil {
 		return nil, err
 	}
+	return marshalBatch(nil, v, changes)
+}
+
+func marshalBatch(dst []byte, v *Value, changes []Change) ([]byte, error) {
 	for i, change := range changes {
 		var inline [8]pathPart
 		parts, err := parsePath(change.path, inline[:0])
@@ -84,5 +102,5 @@ func editBatch(text string, changes []Change) ([]byte, error) {
 			return nil, fmt.Errorf("jtree: change %d at %q: %w", i+1, change.path, err)
 		}
 	}
-	return v.MarshalTo(nil)
+	return v.MarshalTo(dst)
 }

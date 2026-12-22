@@ -129,6 +129,15 @@ func checkDiff(t *testing.T, before, after string, changes []Change) {
 	if err != nil || got != want {
 		t.Fatalf("Edit(%s): %s, %v; want %s", before, got, err, want)
 	}
+	var p Parser
+	data := []byte(before)
+	var dst []byte
+	for i := 0; i < 2; i++ {
+		dst, err = p.EditBytesInto(dst, data, changes...)
+		if err != nil || string(dst) != want || string(data) != before {
+			t.Fatalf("EditBytesInto run %d: %s, %v; want %s", i, dst, err, want)
+		}
+	}
 }
 
 func TestDiffSnapshots(t *testing.T) {
