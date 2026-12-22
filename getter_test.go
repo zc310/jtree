@@ -2,10 +2,84 @@ package jtree
 
 import (
 	"encoding/json"
+	"math"
 	"reflect"
 	"strings"
 	"testing"
 )
+
+func BenchmarkGetFloat(b *testing.B) {
+	v, err := Parse(`{"x":1.25,"big":1e999,"xs":[` + strings.Repeat("1.25,", 99) + `1.25]}`)
+	if err != nil {
+		b.Fatal(err)
+	}
+	b.Run("Float32", func(b *testing.B) {
+		for i := 0; i < b.N; i++ {
+			if Get[float32](v, "x") != 1.25 {
+				b.Fatal("bad float")
+			}
+		}
+	})
+	b.Run("Float32Slice", func(b *testing.B) {
+		for i := 0; i < b.N; i++ {
+			if len(Get[[]float32](v, "xs")) != 100 {
+				b.Fatal("bad slice")
+			}
+		}
+	})
+	b.Run("Float64Overflow", func(b *testing.B) {
+		for i := 0; i < b.N; i++ {
+			if v.GetFloat("big", -1) != -1 {
+				b.Fatal("bad fallback")
+			}
+		}
+	})
+}
+
+func TestFloatSliceGetters(t *testing.T) {
+	v := mustParse(t, `{"a":[-0,1.0000000596046447753906250001,1e-45],"empty":[],"wide":[1,1e39]}`)
+	a := Get[[]float32](v, "a")
+	if len(a) != 3 || math.Float32bits(a[0]) != 1<<31 ||
+		a[1] != math.Nextafter32(1, 2) || a[2] != math.SmallestNonzeroFloat32 {
+		t.Fatalf("unexpected rounding: %v", a)
+	}
+	if Get[[]float32](v, "empty") == nil || Get[[]float32](v, "wide") != nil ||
+		len(Get[[]float64](v, "wide")) != 2 {
+		t.Fatal("unexpected empty slice or overflow behavior")
+	}
+	for _, s := range []string{`[1,null]`, `[1,"2"]`, `[1,true]`, `[1,1e999]`} {
+		if got := Get(mustParse(t, s), "", []float32{7}); !reflect.DeepEqual(got, []float32{7}) {
+			t.Errorf("%s: got %v instead of default", s, got)
+		}
+	}
+}
+
+func FuzzFloatGetters(f *testing.F) {
+	for _, s := range []string{"-0", "0", "1.25", "1.0000000596046447753906250001",
+		"3.4028235e38", "3.4028236e38", "1e-45", "-1e-999", "1e999", "1.7976931348623157e308"} {
+		f.Add(s)
+	}
+	f.Fuzz(func(t *testing.T, text string) {
+		v, err := Parse(text)
+		if err != nil || v.Kind() != KindNumber {
+			return
+		}
+		var a float32
+		var b float64
+		if json.Unmarshal([]byte(text), &a) != nil {
+			a = 7
+		}
+		if json.Unmarshal([]byte(text), &b) != nil {
+			b = 7
+		}
+		if x := Get[float32](v, "", 7); math.Float32bits(x) != math.Float32bits(a) {
+			t.Fatalf("float32 %s: got %v, want %v", text, x, a)
+		}
+		if x := v.GetFloat("", 7); math.Float64bits(x) != math.Float64bits(b) {
+			t.Fatalf("float64 %s: got %v, want %v", text, x, b)
+		}
+	})
+}
 
 func checkIntegerGetter[T comparable](t *testing.T, v *Value, text string, fallback T) {
 	t.Helper()

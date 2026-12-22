@@ -120,6 +120,21 @@ go test -run '^$' -bench '^BenchmarkGetInteger$' -benchmem -cpu=1 -benchtime=250
 | `int32` 负数 | 158.7 ns | 18.05 ns | 16 → 0 | 2 → 0 |
 | `[]uint64` | 7074 ns | 2187 ns | 6464 → 896 | 18 → 1 |
 
+### 从已有树读取浮点数
+
+Go 1.28rc1，Linux amd64，单线程，前后各测一次。计时包含路径查找和类型转换，
+不含文档解析。溢出样本使用 `v.GetFloat("big", -1)` 读取 `1e999`。
+
+```sh
+go test -run '^$' -bench '^BenchmarkGetFloat$' -benchmem -cpu=1 -benchtime=250ms
+```
+
+| 场景 | 优化前 | 直接转换后 | B/op（前 → 后） | 分配次数（前 → 后） |
+| --- | ---: | ---: | ---: | ---: |
+| `float32` 读取 `1.25` | 179.3 ns | 27.45 ns | 16 → 0 | 2 → 0 |
+| `[]float32` 读取 100 个 `1.25` | 7708 ns | 2129 ns | 2056 → 416 | 15 → 1 |
+| `float64` 溢出回退 | 433.0 ns | 65.15 ns | 261 → 53 | 6 → 2 |
+
 ## 复用 Reader 输入缓冲区
 
 Go 1.28rc1，Linux amd64，单线程。`BenchmarkDecodeReader` 在预热后重复读取
