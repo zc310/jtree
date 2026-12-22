@@ -43,6 +43,9 @@ func CompilePaths(paths ...string) (PathSet, error) {
 				if part.index < node.lowest {
 					node.lowest = part.index
 				}
+				if part.index > node.highest {
+					node.highest = part.index
+				}
 				node = node.indexes[part.index]
 			} else {
 				if node.keys == nil {
@@ -91,6 +94,7 @@ type selection struct {
 	indexes map[int]*selection
 	results []int
 	lowest  int
+	highest int
 	slot    int // ordinal among the parent object's selected keys
 }
 
@@ -101,7 +105,7 @@ func (s *quickScanner) selectValues(node *selection, out [][]byte, depth int) {
 	start := s.pos
 	if c != '[' && c != '{' {
 		s.skipPrimitive(c)
-	} else if node == nil || c == '{' && len(node.keys) == 0 || c == '[' && len(node.indexes) == 0 {
+	} else if c == '{' && len(node.keys) == 0 || c == '[' && len(node.indexes) == 0 {
 		s.skipContainer(depth)
 	} else {
 		s.pos++
@@ -113,6 +117,21 @@ func (s *quickScanner) selectValues(node *selection, out [][]byte, depth int) {
 		}
 		var inline [4]int
 		offsets := inline[:0]
+		lowest := node.lowest
+		if c == '[' && lowest < 0 {
+			// Even single-digit elements need a comma or closing bracket.
+			// Ignore impossible distances without negating MinInt.
+			limit := (len(s.data) - s.pos) / 2
+			if lowest < -limit {
+				lowest = 0
+				for index := range node.indexes {
+					if index >= -limit && index < lowest {
+						lowest = index
+					}
+				}
+			}
+		}
+		write := 0
 		// Track first occurrences locally so concurrent reads never modify
 		// the compiled paths. Most objects need only one word.
 		var seen uint64
@@ -144,24 +163,41 @@ func (s *quickScanner) selectValues(node *selection, out [][]byte, depth int) {
 				s.next()
 				s.pos++ // colon
 			} else {
-				child = node.indexes[count]
-				// Grow only up to the requested distance or the actual
-				// array length. Never negate a possible minimum int.
-				if -count > node.lowest {
+				if count <= node.highest {
+					child = node.indexes[count]
+				}
+				if -count > lowest {
+					if len(offsets) == len(inline) {
+						// Bound speculative allocation for short nested arrays.
+						buf := make([]int, len(inline), minInt(-lowest, 512))
+						copy(buf, offsets)
+						offsets = buf
+					}
 					offsets = append(offsets, s.pos)
 				} else if len(offsets) != 0 {
-					offsets[count%len(offsets)] = s.pos
+					offsets[write] = s.pos
+					write++
+					if write == len(offsets) {
+						write = 0
+					}
 				}
+			}
+			if child == nil {
+				token := s.next()
+				if token == '[' || token == '{' {
+					s.skipContainer(depth + 1)
+				} else {
+					s.skipPrimitive(token)
+				}
+				continue
 			}
 			s.selectValues(child, out, depth+1)
 			// Duplicate keys have child == nil. Negative indexes stay
 			// outstanding until we know the array's full length.
-			if child != nil {
-				remaining--
-				if remaining == 0 && s.pos < len(s.data) && s.data[s.pos] != close {
-					s.finishSelection(depth)
-					goto emit
-				}
+			remaining--
+			if remaining == 0 && s.pos < len(s.data) && s.data[s.pos] != close {
+				s.finishSelection(depth)
+				goto emit
 			}
 		}
 		s.pos++
@@ -177,10 +213,8 @@ func (s *quickScanner) selectValues(node *selection, out [][]byte, depth int) {
 		}
 	}
 emit:
-	if node != nil {
-		for _, i := range node.results {
-			out[i] = s.data[start:s.pos:s.pos]
-		}
+	for _, i := range node.results {
+		out[i] = s.data[start:s.pos:s.pos]
 	}
 }
 

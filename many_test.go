@@ -82,6 +82,45 @@ func TestBatchPrefixBoundaries(t *testing.T) {
 	}
 }
 
+func TestBatchNegativeOffsets(t *testing.T) {
+	min := -int(^uint(0)>>1) - 1
+	indexes := []int{0, 3, 512, -1, -2, -4, -5, -511, -512, -513, -1000000, min}
+	for _, n := range []int{0, 1, 4, 5, 6, 511, 512, 513, 514, 1026, 1031} {
+		values := make([]string, n)
+		for i := range values {
+			values[i] = `{"id":` + strconv.Itoa(i) + `}`
+		}
+		data := []byte(`{"a":[` + strings.Join(values, " ,\n ") + `],"end":true}`)
+		for _, distance := range []int{1, 4, 5, 512, 513, 1000000} {
+			paths := []string{"end"}
+			want := []string{"true"}
+			for _, index := range indexes {
+				if index != min && index < -distance {
+					continue
+				}
+				paths = append(paths, "a["+strconv.Itoa(index)+"].id")
+				if index < 0 {
+					index += n
+				}
+				value := ""
+				if index >= 0 && index < n {
+					value = strconv.Itoa(index)
+				}
+				want = append(want, value)
+			}
+			got, err := GetMany(data, paths...)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for i, raw := range got {
+				if string(raw) != want[i] || (raw == nil) != (want[i] == "") {
+					t.Fatalf("length %d distance %d path %s: got %q want %q", n, distance, paths[i], raw, want[i])
+				}
+			}
+		}
+	}
+}
+
 func BenchmarkBatchPrefix(b *testing.B) {
 	obj := `{"id":1,"name":"go",` + strings.Repeat(`"other":42,`, 999) + `"end":2}`
 	arr := `[1,2,` + strings.Repeat(`42,`, 999) + `3]`
@@ -92,6 +131,9 @@ func BenchmarkBatchPrefix(b *testing.B) {
 		{"Nested", `{"obj":` + obj + `,"end":3}`, "obj.id", "end"},
 		{"Array", arr, "[0]", "[1]"},
 		{"Negative", arr, "[0]", "[-1]"},
+		{"Last", arr, "[-1]", "[-2]"},
+		{"Distant", arr, "[-100]", "[-500]"},
+		{"Overrun", arr, "[-1]", "[-1000000]"},
 		{"Missing", obj, "id", "absent"},
 	} {
 		b.Run(tc.name, func(b *testing.B) {
