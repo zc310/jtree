@@ -601,6 +601,27 @@ text, err := jtree.MergePatch(
 请使用 `json.RawMessage`；普通 Go 字符串会作为字符串替换当前节点。
 需要将字段值设为 `null` 并保留字段时，使用 `Merge` 或 `Set`。
 
+批量处理时，`Parser.MergePatchBytesInto` 复用解析器缓存和输出切片：
+
+```go
+var p jtree.Parser
+var dst []byte
+patch := []byte(`{"email":null,"active":true}`)
+for _, data := range documents {
+    out, err := p.MergePatchBytesInto(dst, data, patch)
+    if err != nil {
+        return err
+    }
+    dst = out
+    fmt.Println(string(out))
+}
+```
+
+每次调用都会完整解析两个输入，分别检查 `SetMaxDepth` 限制，并使解析器上次
+返回的树失效。解析失败时返回 `nil`，不改写 `dst`。输出从 `dst` 开头写入，
+容量不足时自动扩容。`dst` 可以与目标或补丁重叠；若要重复使用同一份补丁，
+请避免覆盖它。结果独立于解析器，复用输出缓冲区前请复制需要保留的结果。
+
 ### 生成 Merge Patch
 
 `CreateMergePatch(before, after)` 生成可用于 HTTP PATCH 的 JSON 文档，

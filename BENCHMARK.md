@@ -281,6 +281,21 @@ go test -run '^$' -bench '^BenchmarkPatchBuffers$' -cpu=1 -benchtime=300ms
 | `Patch.ApplyBytes` | 101.49 µs | 160088 | 45 |
 | `Parser.ApplyPatchBytesInto` | 41.57 µs | 992 | 19 |
 
+## JSON Merge Patch 与缓冲区复用
+
+Go 1.28rc1，Linux amd64，单线程，各测一次。目标包含 500 个对象和一个 `null`
+组成的 `rows` 数组。补丁删除 `old`，新增 `tags` 数组和 `active` 布尔值。
+计时包含复制、解析两个输入、合并及序列化。复用版已预热且输出容量充足。
+
+```sh
+go test -run '^$' -bench '^BenchmarkMergePatchBuffers$' -cpu=1 -benchtime=300ms
+```
+
+| 接口 | 耗时 | B/op | allocs/op |
+| --- | ---: | ---: | ---: |
+| `MergePatchBytes` | 98.16 µs | 159880 | 35 |
+| `Parser.MergePatchBytesInto` | 39.84 µs | 272 | 4 |
+
 ## 复用 Reader 输入缓冲区
 
 Go 1.28rc1，Linux amd64，单线程。`BenchmarkDecodeReader` 在预热后重复读取

@@ -23,18 +23,38 @@ func MergePatchBytes(data, patch []byte) ([]byte, error) {
 }
 
 func applyMergePatch(text, patch string) ([]byte, error) {
-	dst, err := Parse(text)
+	return marshalMergePatch(nil, nil, text, patch)
+}
+
+// MergePatchBytesInto applies an RFC 7396 patch, reusing p's storage and
+// replacing dst's contents. Use the returned slice; it may have grown.
+// Both inputs are copied before writing, so dst may overlap either input.
+// The depth limit applies to each input. A parse error returns nil without
+// writing to dst. The result survives parser reuse.
+func (p *Parser) MergePatchBytesInto(dst, data, patch []byte) ([]byte, error) {
+	p.Reset()
+	p.input.Write(data)
+	p.input.Write(patch)
+	// Borrow only after both writes: either write can grow the buffer.
+	text := readOnlyString(p.input.Bytes())
+	return marshalMergePatch(p, dst[:0], text[:len(data)], text[len(data):])
+}
+
+func marshalMergePatch(p *Parser, out []byte, text, patch string) ([]byte, error) {
+	// Separate cursors share the parser's storage without resetting the
+	// target's nodes while reading the patch.
+	dst, err := (&jsonParser{data: text, reuse: p, borrowed: p != nil}).parse()
 	if err != nil {
 		return nil, fmt.Errorf("jtree: merge target: %w", err)
 	}
-	source, err := Parse(patch)
+	source, err := (&jsonParser{data: patch, reuse: p, borrowed: p != nil}).parse()
 	if err != nil {
 		return nil, fmt.Errorf("jtree: merge patch: %w", err)
 	}
 	// Both trees are private and acyclic, so replacement nodes can move
 	// directly into the result.
 	mergePatch.apply(dst, source)
-	return dst.MarshalTo(nil)
+	return dst.MarshalTo(out)
 }
 
 // Merge combines value with v. Objects are merged recursively; all other

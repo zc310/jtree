@@ -3,10 +3,13 @@ package jtree
 import (
 	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
 )
 
 func TestMergePatchRFC7396(t *testing.T) {
+	var p Parser
+	var buf []byte
 	// RFC 7396, Appendix A.
 	for _, tc := range []struct{ target, patch, want string }{
 		{`{"a":"b"}`, `{"a":"c"}`, `{"a":"c"}`},
@@ -30,6 +33,10 @@ func TestMergePatchRFC7396(t *testing.T) {
 			t.Errorf("MergePatch(%s, %s): %s, %v; want %s", tc.target, tc.patch, text, err, tc.want)
 		}
 		data, patch := []byte(tc.target), []byte(tc.patch)
+		buf, err = p.MergePatchBytesInto(buf, data, patch)
+		if err != nil || string(buf) != tc.want {
+			t.Fatalf("MergePatchBytesInto: %s, %v; want %s", buf, err, tc.want)
+		}
 		out, err := MergePatchBytes(data, patch)
 		if err != nil || string(data) != tc.target || string(patch) != tc.patch {
 			t.Fatalf("MergePatchBytes: %s, %s, %v", data, patch, err)
@@ -42,6 +49,65 @@ func TestMergePatchRFC7396(t *testing.T) {
 		if err := v.MergePatch(json.RawMessage(tc.patch)); err != nil || mustJSON(t, v) != tc.want {
 			t.Errorf("Value.MergePatch(%s): %s, %v", tc.patch, mustJSON(t, v), err)
 		}
+	}
+}
+
+func TestMergePatchBuffers(t *testing.T) {
+	var p Parser
+	for _, overlapPatch := range []bool{false, true} {
+		data := append(make([]byte, 0, 256), `{"a":[1,2],"old":1,"b":{"c":3}}`...)
+		patch := append(make([]byte, 0, 256), `{"old":null,"b":{"d":[4,5]}}`...)
+		dst := data
+		if overlapPatch {
+			dst = patch
+		}
+		out, err := p.MergePatchBytesInto(dst, data, patch)
+		p.Release()
+		if err != nil || string(out) != `{"a":[1,2],"b":{"c":3,"d":[4,5]}}` || &out[0] != &dst[0] {
+			t.Fatalf("overlapPatch=%v: %s, %v", overlapPatch, out, err)
+		}
+	}
+	if err := p.SetMaxDepth(1); err != nil {
+		t.Fatal(err)
+	}
+	dst := []byte("keep")
+	for _, tc := range []struct{ data, patch, where string }{
+		{`[[]]`, `null`, "merge target"}, {`{}`, `{"x":[]}`, "merge patch"},
+	} {
+		out, err := p.MergePatchBytesInto(dst, []byte(tc.data), []byte(tc.patch))
+		if out != nil || !errors.Is(err, ErrDepthLimit) || !strings.Contains(err.Error(), tc.where) || string(dst) != "keep" {
+			t.Fatalf("%s: %s, %v", tc.where, out, err)
+		}
+	}
+	out, err := p.MergePatchBytesInto(dst, []byte(`{"a":1}`), []byte(`{"b":2}`))
+	if err != nil || string(out) != `{"a":1,"b":2}` {
+		t.Fatalf("growth after error: %s, %v", out, err)
+	}
+}
+
+func BenchmarkMergePatchBuffers(b *testing.B) {
+	data := []byte(`{"old":1,"rows":[` + strings.Repeat(`{"id":123,"name":"Alice"},`, 500) + `null]}`)
+	patch := []byte(`{"old":null,"tags":["go","json"],"active":true}`)
+	for _, mode := range []string{"MergePatchBytes", "MergePatchBytesInto"} {
+		b.Run(mode, func(b *testing.B) {
+			var p Parser
+			dst, err := p.MergePatchBytesInto(make([]byte, 0, len(data)+128), data, patch)
+			if err != nil {
+				b.Fatal(err)
+			}
+			b.ReportAllocs()
+			b.ResetTimer()
+			for i := 0; i < b.N; i++ {
+				if mode == "MergePatchBytes" {
+					dst, err = MergePatchBytes(data, patch)
+				} else {
+					dst, err = p.MergePatchBytesInto(dst, data, patch)
+				}
+				if err != nil {
+					b.Fatal(err)
+				}
+			}
+		})
 	}
 }
 
@@ -91,6 +157,11 @@ func FuzzMergePatch(f *testing.F) {
 	f.Add(`null`, `[{"a":null}]`)
 	f.Fuzz(func(t *testing.T, data, patch string) {
 		result, err := MergePatch(data, patch)
+		var p Parser
+		got, gotErr := p.MergePatchBytesInto(nil, []byte(data), []byte(patch))
+		if (err == nil) != (gotErr == nil) || string(got) != result {
+			t.Fatalf("buffered: %q, %v; want %q, %v", got, gotErr, result, err)
+		}
 		if !Valid(data) || !Valid(patch) {
 			if err == nil || result != "" {
 				t.Fatal("accepted invalid input")
@@ -101,6 +172,10 @@ func FuzzMergePatch(f *testing.F) {
 			t.Fatal(err)
 		}
 		again, err := MergePatch(result, patch)
+		reused, reuseErr := p.MergePatchBytesInto(got, got, []byte(patch))
+		if reuseErr != nil || string(reused) != result {
+			t.Fatalf("overlap: %q, %v; want %q", reused, reuseErr, result)
+		}
 		if err != nil || result != again {
 			t.Fatalf("patch was not idempotent: %q then %q, %v", result, again, err)
 		}
