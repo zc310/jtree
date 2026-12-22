@@ -1,8 +1,41 @@
 package jtree
 
-import "testing"
+import (
+	"errors"
+	"testing"
+)
 
 const getterDoc = `{"id":1,"user":{"profile":{"id":2},"items":[{"id":3},{"id":4}]},"中文":{"a.b":5},"a":{"b":{"c":{"d":{"e":{"f":{"g":{"h":{"id":6}}}}}}}}}`
+
+func BenchmarkValueGetPath(b *testing.B) {
+	v, err := Parse(getterDoc)
+	if err != nil {
+		b.Fatal(err)
+	}
+	for _, path := range []string{"id", "user.profile.id", "user.items[-1].id", "a.b.c.d.e.f.g.h.id", "missing.b.c.d.e.f.g.h.id"} {
+		want := path != "missing.b.c.d.e.f.g.h.id"
+		b.Run(path, func(b *testing.B) {
+			b.ReportAllocs()
+			for i := 0; i < b.N; i++ {
+				if _, ok, err := v.Get(path); err != nil || ok != want {
+					b.Fatal(path, err)
+				}
+			}
+		})
+	}
+}
+
+func TestGetInvalidSuffix(t *testing.T) {
+	v := mustParse(t, getterDoc)
+	for _, prefix := range []string{"missing", "id.x", "user.items[20]", "user.items[0].id[0]"} {
+		for _, suffix := range []string{".", "[-0]", `["\q"]`, ".\xff", ".x..y"} {
+			path := prefix + suffix
+			if got, ok, err := v.Get(path); got != nil || ok || !errors.Is(err, ErrInvalidPath) {
+				t.Errorf("%q: got %v, %v, %v", path, got, ok, err)
+			}
+		}
+	}
+}
 
 func BenchmarkTypedPath(b *testing.B) {
 	v, err := Parse(getterDoc)
@@ -57,7 +90,19 @@ func FuzzTypedPath(f *testing.F) {
 	items, _, _ := root.Get("user.items")
 	f.Fuzz(func(t *testing.T, path string) {
 		for _, v := range []*Value{root, items} {
-			want, _, _ := v.Get(path)
+			want, found, err := v.Get(path)
+			p, compileErr := CompilePath(path)
+			if compileErr != nil {
+				if !errors.Is(err, ErrInvalidPath) || found || want != nil {
+					t.Fatalf("invalid path %q: found=%v err=%v", path, found, err)
+				}
+			} else {
+				node, ok, compiledErr := p.Get(v)
+				if node != want || ok != found || (err == nil) != (compiledErr == nil) ||
+					(err != nil && err.Error() != compiledErr.Error()) {
+					t.Fatalf("compiled lookup differs for %q: %v vs %v", path, err, compiledErr)
+				}
+			}
 			if got := v.getNode(path); got != want {
 				t.Fatalf("path %q: got %p, want %p", path, got, want)
 			}

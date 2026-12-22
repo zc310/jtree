@@ -199,6 +199,23 @@ go test -run '^$' -bench '^BenchmarkTypedPath$' -cpu=1 -benchtime=200ms
 | `missing.items[0].id` | 37.66 ns | 11.26 ns | 0 → 0 |
 | `id.profile.id`（id 为数字） | 441.7 ns | 9.85 ns | 4 → 0 |
 
+### Value.Get 完整路径校验
+
+Go 1.28rc1，Linux amd64，单线程，前后各测一次。`Value.Get` 在查找失败后
+仍校验剩余路径。下表均为已有树上的字符串路径查询。
+
+```sh
+go test -run '^$' -bench '^BenchmarkValueGetPath$' -cpu=1 -benchtime=200ms
+```
+
+| 路径 | 优化前 | 逐段解析后 | B/op（前 → 后） |
+| --- | ---: | ---: | ---: |
+| `id` | 18.33 ns | 18.52 ns | 0 → 0 |
+| `user.profile.id` | 46.87 ns | 48.00 ns | 0 → 0 |
+| `user.items[-1].id` | 65.07 ns | 64.49 ns | 0 → 0 |
+| `a.b.c.d.e.f.g.h.id` | 222.3 ns | 85.43 ns | 512 → 0 |
+| `missing.b.c.d.e.f.g.h.id` | 173.0 ns | 52.69 ns | 512 → 0 |
+
 ## 复用 Reader 输入缓冲区
 
 Go 1.28rc1，Linux amd64，单线程。`BenchmarkDecodeReader` 在预热后重复读取

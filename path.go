@@ -166,37 +166,48 @@ func (v *Value) Get(path string) (*Value, bool, error) {
 	if v == nil {
 		return nil, false, ErrNilValue
 	}
-	var inline [8]pathPart
-	parts, err := parsePath(path, inline[:0])
+	cursor := pathCursor{node: v}
+	_, err := scanPath(path, nil, &cursor)
 	if err != nil {
 		return nil, false, err
 	}
-	return resolveParts(v, parts)
+	return cursor.node, cursor.node != nil, cursor.err
+}
+
+type pathCursor struct {
+	node    *Value
+	segment int
+	err     error
+}
+
+func (c *pathCursor) advance(part pathPart) {
+	c.segment++
+	if !part.isIndex && c.node.kind == KindObject {
+		c.node, _ = c.node.lookup(part.key)
+		return
+	}
+	if part.isIndex {
+		if part.index < 0 && c.node.kind == KindArray {
+			part.index = pathIndex(part.index, len(c.node.data.([]*Value)))
+		}
+		c.node, _, c.err = c.node.At(part.index)
+	} else {
+		c.node, _, c.err = c.node.Lookup(part.key)
+	}
+	if c.err != nil {
+		c.err = fmt.Errorf("jtree: path segment %d: %w", c.segment, c.err)
+	}
 }
 
 func resolveParts(v *Value, parts []pathPart) (*Value, bool, error) {
-	current := v
-	for i, part := range parts {
-		var next *Value
-		var found bool
-		var err error
-		if part.isIndex {
-			if part.index < 0 && current.kind == KindArray {
-				part.index = pathIndex(part.index, len(current.data.([]*Value)))
-			}
-			next, found, err = current.At(part.index)
-		} else {
-			next, found, err = current.Lookup(part.key)
+	cursor := pathCursor{node: v}
+	for _, part := range parts {
+		cursor.advance(part)
+		if cursor.node == nil {
+			return nil, false, cursor.err
 		}
-		if err != nil {
-			return nil, false, fmt.Errorf("jtree: path segment %d: %w", i+1, err)
-		}
-		if !found {
-			return nil, false, nil
-		}
-		current = next
 	}
-	return current, true, nil
+	return cursor.node, true, nil
 }
 
 // Set assigns a JSON-convertible value at path. Missing intermediate objects
@@ -379,6 +390,12 @@ func (p Path) Delete(v *Value) (bool, error) {
 // Paths contain bare keys separated by dots, signed array indexes in
 // brackets, and JSON-quoted keys in brackets, e.g. a[0]["key.with.dots"].
 func parsePath(path string, parts []pathPart) ([]pathPart, error) {
+	return scanPath(path, parts, nil)
+}
+
+// Collect parts for reuse or resolve them immediately. Keep scanning after
+// a missing node or type mismatch so syntax errors always take precedence.
+func scanPath(path string, parts []pathPart, cursor *pathCursor) ([]pathPart, error) {
 	if !utf8.ValidString(path) {
 		return nil, fmt.Errorf("%w: path is not valid UTF-8", ErrInvalidPath)
 	}
@@ -387,13 +404,13 @@ func parsePath(path string, parts []pathPart) ([]pathPart, error) {
 	}
 	i := 0
 	for {
+		var part pathPart
 		if path[i] == '[' {
-			part, next, err := parseBracket(path, i)
+			var err error
+			part, i, err = parseBracket(path, i)
 			if err != nil {
 				return nil, err
 			}
-			parts = append(parts, part)
-			i = next
 		} else {
 			start := i
 			for i < len(path) && path[i] != '.' && path[i] != '[' && path[i] != ']' {
@@ -402,7 +419,12 @@ func parsePath(path string, parts []pathPart) ([]pathPart, error) {
 			if i == start {
 				return nil, pathError(path, i)
 			}
-			parts = append(parts, pathPart{key: path[start:i]})
+			part.key = path[start:i]
+		}
+		if cursor == nil {
+			parts = append(parts, part)
+		} else if cursor.node != nil {
+			cursor.advance(part)
 		}
 		if i == len(path) {
 			return parts, nil
