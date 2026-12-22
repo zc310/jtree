@@ -81,45 +81,76 @@ func GetString(data []byte, keys ...string) string {
 	return string(b)
 }
 
-func quickNumber(data []byte, keys []string) []byte {
+// The returned text may alias data and is consumed before the getter returns.
+func quickNumber(data []byte, keys []string) string {
 	raw := GetRaw(data, keys...)
 	if len(raw) == 0 {
-		return nil
+		return ""
 	}
 	switch raw[0] {
 	case 't':
-		return []byte("1")
+		return "1"
 	case 'f':
-		return []byte("0")
+		return "0"
 	case '"':
-		return quickUnquote(raw)
+		return readOnlyString(quickUnquote(raw))
 	case 'n', '[', '{':
-		return nil
+		return ""
 	}
-	return raw
+	return readOnlyString(raw)
 }
 
 // GetInt reads a decimal integer, numeric string or boolean, returning zero on failure.
 func GetInt(data []byte, keys ...string) int {
-	n, err := strconv.Atoi(string(quickNumber(data, keys)))
-	if err != nil {
+	n := GetInt64(data, keys...)
+	if int64(int(n)) != n {
 		return 0
 	}
-	return n
+	return int(n)
 }
 
 // GetInt64 is like GetInt with a fixed 64-bit range.
 func GetInt64(data []byte, keys ...string) int64 {
-	n, err := strconv.ParseInt(string(quickNumber(data, keys)), 10, 64)
-	if err != nil {
+	s := quickNumber(data, keys)
+	if len(s) == 0 {
 		return 0
 	}
-	return n
+	negative := s[0] == '-'
+	if negative || s[0] == '+' {
+		s = s[1:]
+	}
+	// Numeric strings may have arbitrarily many leading zeroes. At most
+	// 19 significant decimal digits fit in int64, and 19 cannot wrap uint64.
+	for len(s) > 19 && s[0] == '0' {
+		s = s[1:]
+	}
+	if len(s) > 19 {
+		return 0
+	}
+	var n uint64
+	for i := 0; i < len(s); i++ {
+		d := s[i] - '0'
+		if d > 9 {
+			return 0
+		}
+		n = n*10 + uint64(d)
+	}
+	if negative && n <= 1<<63 {
+		return -int64(n)
+	}
+	if n > math.MaxInt64 {
+		return 0
+	}
+	return int64(n)
 }
 
 // GetFloat reads a finite number, numeric string or boolean, returning zero on failure.
 func GetFloat(data []byte, keys ...string) float64 {
-	n, err := strconv.ParseFloat(string(quickNumber(data, keys)), 64)
+	s := quickNumber(data, keys)
+	if s == "" {
+		return 0
+	}
+	n, err := strconv.ParseFloat(s, 64)
 	if err != nil || math.IsNaN(n) || math.IsInf(n, 0) {
 		return 0
 	}

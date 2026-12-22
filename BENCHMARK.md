@@ -85,6 +85,25 @@ go test -run '^$' -bench '^BenchmarkQuickKeys$' -cpu=1 -benchtime=300ms -count=3
 | Unicode 转义键 | 2751 ns | 2633 ns |
 | 代理对键 | 2947 ns | 2991 ns |
 
+### 快速读取整数
+
+Go 1.28rc1，Linux amd64，单线程，前后各测一次。`GetInt64` 读取单字段对象的
+`id`，缺失样本为 `{}`。带转义的数字字符串仍可能分配解码缓冲区。
+
+```sh
+go test -run '^$' -bench '^BenchmarkQuickInteger$' -cpu=1 -benchtime=200ms
+```
+
+| 字段值 | 优化前 | 优化后 | 分配次数（前 → 后） |
+| --- | ---: | ---: | ---: |
+| `12345` | 32.28 ns | 25.61 ns | 0 → 0 |
+| `-9223372036854775808` | 52.75 ns | 36.65 ns | 0 → 0 |
+| `"1234567890"` | 51.85 ns | 37.53 ns | 0 → 0 |
+| `true` | 30.80 ns | 20.53 ns | 1 → 0 |
+| `null` | 48.44 ns | 19.59 ns | 1 → 0 |
+| `9223372036854775808` | 99.73 ns | 36.24 ns | 2 → 0 |
+| 缺失 | 33.92 ns | 7.41 ns | 1 → 0 |
+
 ## 复用 Reader 输入缓冲区
 
 Go 1.28rc1，Linux amd64，单线程。`BenchmarkDecodeReader` 在预热后重复读取
