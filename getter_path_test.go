@@ -1,0 +1,66 @@
+package jtree
+
+import "testing"
+
+const getterDoc = `{"id":1,"user":{"profile":{"id":2},"items":[{"id":3},{"id":4}]},"中文":{"a.b":5},"a":{"b":{"c":{"d":{"e":{"f":{"g":{"h":{"id":6}}}}}}}}}`
+
+func BenchmarkTypedPath(b *testing.B) {
+	v, err := Parse(getterDoc)
+	if err != nil {
+		b.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name, path string
+		want       int
+	}{
+		{"Single", "id", 1},
+		{"Nested", "user.profile.id", 2},
+		{"Index", "user.items[0].id", 3},
+		{"Negative", "user.items[-1].id", 4},
+		{"Deep", "a.b.c.d.e.f.g.h.id", 6},
+		{"Missing", "missing.items[0].id", 0},
+		{"Mismatch", "id.profile.id", 0},
+	} {
+		b.Run(tc.name, func(b *testing.B) {
+			b.ReportAllocs()
+			for i := 0; i < b.N; i++ {
+				if got := v.GetInt(tc.path); got != tc.want {
+					b.Fatalf("%s: got %d", tc.path, got)
+				}
+			}
+		})
+	}
+}
+
+func TestTypedPathBoundaries(t *testing.T) {
+	v := mustParse(t, `{"�":9,"a":[{"":1},{"":2}]}`)
+	for _, path := range []string{"\xff", "[\"\xff\"]", "a[-0]", "a[-3]", `a.[0]`, `a[-1].[""]`, `a[-1][""].`} {
+		if got := Get[*Value](v, path); got != nil {
+			t.Errorf("unexpected match for %q", path)
+		}
+	}
+	if v.GetInt(`a[-2][""]`) != 1 || v.GetInt(`a[-1][""]`) != 2 || v.GetInt(`["\ud800"]`) != 9 {
+		t.Fatal("negative index or quoted key mismatch")
+	}
+}
+
+func FuzzTypedPath(f *testing.F) {
+	for _, path := range []string{"", "id", "user.items[-1].id", "user.items[01]", "user.items[-0]",
+		`中文["a.b"]`, `["\u4e2d文"]["a.b"]`, `user.["items"]`, `user.items[0]id`,
+		"user.items[1].", "user..items", "user.items[0][", "\xff", "id.x", "[0].id"} {
+		f.Add(path)
+	}
+	root, err := Parse(getterDoc)
+	if err != nil {
+		f.Fatal(err)
+	}
+	items, _, _ := root.Get("user.items")
+	f.Fuzz(func(t *testing.T, path string) {
+		for _, v := range []*Value{root, items} {
+			want, _, _ := v.Get(path)
+			if got := v.getNode(path); got != want {
+				t.Fatalf("path %q: got %p, want %p", path, got, want)
+			}
+		}
+	})
+}

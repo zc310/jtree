@@ -5,6 +5,7 @@ import (
 	"reflect"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 )
 
 // GetInt reads an integer at path, defaulting as described by Get.
@@ -56,24 +57,60 @@ func Get[T any](v *Value, path string, def ...T) T {
 	return zero
 }
 
-// Typed getters discard path errors. Avoid building path parts for a single key.
+// Typed getters return the same default for invalid and missing paths. Resolve
+// each segment immediately so a failed lookup can skip the rest of the path.
 func (v *Value) getNode(path string) *Value {
-	if v == nil || path == "" {
-		return v
-	}
-	if v.kind == KindObject {
-		for i := 0; i < len(path); i++ {
-			c := path[i]
-			if c >= 0x80 || c == '.' || c == '[' || c == ']' {
-				node, _, _ := v.Get(path)
-				return node
+	for len(path) != 0 && v != nil {
+		if path[0] == '[' {
+			part, next, err := parseBracket(path, 0)
+			if err != nil {
+				return nil
 			}
+			if part.isIndex {
+				if v.kind != KindArray {
+					return nil
+				}
+				items := v.data.([]*Value)
+				i := pathIndex(part.index, len(items))
+				if i < 0 || i >= len(items) {
+					return nil
+				}
+				v = items[i]
+			} else {
+				if v.kind != KindObject || !utf8.ValidString(path[:next]) {
+					return nil
+				}
+				v, _ = v.lookup(part.key)
+			}
+			path = path[next:]
+		} else {
+			if v.kind != KindObject {
+				return nil
+			}
+			i := 0
+			var high byte
+			for i < len(path) && path[i] != '.' && path[i] != '[' && path[i] != ']' {
+				high |= path[i]
+				i++
+			}
+			if i == 0 || (high >= utf8.RuneSelf && !utf8.ValidString(path[:i])) {
+				return nil
+			}
+			v, _ = v.lookup(path[:i])
+			if i == len(path) {
+				return v
+			}
+			path = path[i:]
 		}
-		node, _ := v.lookup(path)
-		return node
+		if len(path) == 0 || path[0] == '[' {
+			continue
+		}
+		if path[0] != '.' || len(path) == 1 || path[1] == '[' {
+			return nil
+		}
+		path = path[1:]
 	}
-	node, _, _ := v.Get(path)
-	return node
+	return v
 }
 
 func readInto[T any](v *Value, dst *T) bool {

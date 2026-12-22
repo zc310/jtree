@@ -180,6 +180,25 @@ go test -run '^$' -bench '^BenchmarkQuotedPath$' -cpu=1 -benchtime=250ms
 | `["中文"]` | 210.5 ns | 38.55 ns | 2 → 0 |
 | `["\u4e2d\u6587"]` | 289.4 ns | 88.40 ns | 3 → 1 |
 
+### 类型化读取的路径查找
+
+Go 1.28rc1，Linux amd64，单线程，前后各测一次。`v.GetInt` 从已解析的树读取，
+缺失和类型不匹配均返回默认值。`v.Get` 仍完整解析路径并报告错误。
+
+```sh
+go test -run '^$' -bench '^BenchmarkTypedPath$' -cpu=1 -benchtime=200ms
+```
+
+| 路径 | 优化前 | 逐段查找后 | 分配次数（前 → 后） |
+| --- | ---: | ---: | ---: |
+| `id` | 13.03 ns | 13.99 ns | 0 → 0 |
+| `user.profile.id` | 61.57 ns | 30.41 ns | 0 → 0 |
+| `user.items[0].id` | 68.60 ns | 33.86 ns | 0 → 0 |
+| `user.items[-1].id` | 77.55 ns | 38.90 ns | 0 → 0 |
+| `a.b.c.d.e.f.g.h.id` | 235.2 ns | 59.43 ns | 1 → 0 |
+| `missing.items[0].id` | 37.66 ns | 11.26 ns | 0 → 0 |
+| `id.profile.id`（id 为数字） | 441.7 ns | 9.85 ns | 4 → 0 |
+
 ## 复用 Reader 输入缓冲区
 
 Go 1.28rc1，Linux amd64，单线程。`BenchmarkDecodeReader` 在预热后重复读取
