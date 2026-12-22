@@ -216,6 +216,25 @@ go test -run '^$' -bench '^BenchmarkValueGetPath$' -cpu=1 -benchtime=200ms
 | `a.b.c.d.e.f.g.h.id` | 222.3 ns | 85.43 ns | 512 → 0 |
 | `missing.b.c.d.e.f.g.h.id` | 173.0 ns | 52.69 ns | 512 → 0 |
 
+### 批量读取靠前的字段
+
+Go 1.28rc1，Linux amd64，单线程，前后各测一次。`PathSet.GetManyInto` 复用结果
+切片，包含完整 JSON 校验。对象和数组各有 1002 项，所有样本均为 0 B/op。
+
+```sh
+go test -run '^$' -bench '^BenchmarkBatchPrefix$' -cpu=1 -benchtime=200ms
+```
+
+| 场景 | 优化前 | 优化后 |
+| --- | ---: | ---: |
+| 对象前两个字段 | 41.70 µs | 12.85 µs |
+| 嵌套对象首字段及其父对象的下一字段 | 43.19 µs | 14.42 µs |
+| 数组前两项 | 16.19 µs | 6.23 µs |
+| 数组首项和末项 `[-1]` | 16.32 µs | 16.77 µs |
+| 对象首字段和缺失字段 | 43.40 µs | 32.21 µs |
+
+负下标需要统计数组长度。字段缺失时仍需遍历对象，普通 ASCII 键可直接查表。
+
 ## 复用 Reader 输入缓冲区
 
 Go 1.28rc1，Linux amd64，单线程。`BenchmarkDecodeReader` 在预热后重复读取

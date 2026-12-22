@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"strconv"
+	"strings"
 	"testing"
 )
 
@@ -53,6 +54,58 @@ func TestPathSetConcurrent(t *testing.T) {
 				raw, err := set.GetMany(data)
 				if err != nil || string(raw[0]) != "0" || string(raw[64]) != "64" || string(raw[129]) != id {
 					t.Fatalf("unexpected selection: %q, %v", raw, err)
+				}
+			}
+		})
+	}
+}
+
+func TestBatchPrefixBoundaries(t *testing.T) {
+	tail := strings.Repeat(`,{"s":"\"}]","a":[1,2]}`, 20)
+	for _, suffix := range []string{"", tail} {
+		arr := `[1, 2 ` + suffix + ` ]`
+		obj := `{"x":1, "x":2,"skip":` + arr + `}`
+		body := `{"obj":` + obj + `,"a":` + arr + `,"last":3,"last":4}`
+		data := []byte(" \n" + body + " \r\n")
+		got, err := GetMany(data, "", "obj", "obj.x", "obj.x", "a", "a[1]", "last")
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i, want := range []string{body, obj, "1", "1", arr, "2", "3"} {
+			if string(got[i]) != want || cap(got[i]) != len(got[i]) {
+				t.Fatalf("result %d: %q, want %q", i, got[i], want)
+			}
+		}
+	}
+	if got, err := GetMany([]byte(`{"x":1,"tail":[2,]}`), "x"); err == nil || got != nil {
+		t.Fatal("accepted malformed suffix")
+	}
+}
+
+func BenchmarkBatchPrefix(b *testing.B) {
+	obj := `{"id":1,"name":"go",` + strings.Repeat(`"other":42,`, 999) + `"end":2}`
+	arr := `[1,2,` + strings.Repeat(`42,`, 999) + `3]`
+	for _, tc := range []struct {
+		name, doc, first, second string
+	}{
+		{"Object", obj, "id", "name"},
+		{"Nested", `{"obj":` + obj + `,"end":3}`, "obj.id", "end"},
+		{"Array", arr, "[0]", "[1]"},
+		{"Negative", arr, "[0]", "[-1]"},
+		{"Missing", obj, "id", "absent"},
+	} {
+		b.Run(tc.name, func(b *testing.B) {
+			set, err := CompilePaths(tc.first, tc.second)
+			if err != nil {
+				b.Fatal(err)
+			}
+			data := []byte(tc.doc)
+			dst := make([][]byte, 2)
+			b.ReportAllocs()
+			b.ResetTimer()
+			for i := 0; i < b.N; i++ {
+				if _, err := set.GetManyInto(dst, data); err != nil {
+					b.Fatal(err)
 				}
 			}
 		})

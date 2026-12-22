@@ -106,8 +106,10 @@ func (s *quickScanner) selectValues(node *selection, out [][]byte, depth int) {
 	} else {
 		s.pos++
 		close := byte(']')
+		remaining := len(node.indexes)
 		if c == '{' {
 			close = '}'
+			remaining = len(node.keys)
 		}
 		var inline [4]int
 		offsets := inline[:0]
@@ -123,7 +125,7 @@ func (s *quickScanner) selectValues(node *selection, out [][]byte, depth int) {
 			}
 			var child *selection
 			if c == '{' {
-				child = node.keys[string(quickUnquote(s.quoted()))]
+				child = s.selectKey(node.keys)
 				if child != nil {
 					word := &seen
 					if child.slot >= 64 {
@@ -152,6 +154,15 @@ func (s *quickScanner) selectValues(node *selection, out [][]byte, depth int) {
 				}
 			}
 			s.selectValues(child, out, depth+1)
+			// Duplicate keys have child == nil. Negative indexes stay
+			// outstanding until we know the array's full length.
+			if child != nil {
+				remaining--
+				if remaining == 0 && s.pos < len(s.data) && s.data[s.pos] != close {
+					s.finishSelection(depth)
+					goto emit
+				}
+			}
 		}
 		s.pos++
 		if len(offsets) != 0 {
@@ -165,9 +176,43 @@ func (s *quickScanner) selectValues(node *selection, out [][]byte, depth int) {
 			s.pos = end
 		}
 	}
+emit:
 	if node != nil {
 		for _, i := range node.results {
 			out[i] = s.data[start:s.pos:s.pos]
 		}
+	}
+}
+
+func (s *quickScanner) selectKey(keys map[string]*selection) *selection {
+	start := s.pos + 1
+	i := start
+	for i < len(s.data) && plainStringByte[s.data[i]] {
+		i++
+	}
+	if i < len(s.data) && s.data[i] == '"' {
+		s.pos = i + 1
+		return keys[string(s.data[start:i])]
+	}
+	return keys[string(quickUnquote(s.quoted()))]
+}
+
+// The document is validated. At the root only trailing whitespace can
+// follow the closing delimiter. In nested containers keep the cursor at
+// the next sibling, skipping the tail without decoding its keys.
+func (s *quickScanner) finishSelection(depth int) {
+	if depth == 0 {
+		s.pos = len(s.data)
+		for s.data[s.pos-1] <= ' ' {
+			s.pos--
+		}
+		return
+	}
+	if s.next() == ',' {
+		// Like an opening bracket, the comma precedes the remaining
+		// contents at the current nesting level.
+		s.skipContainer(depth)
+	} else {
+		s.pos++ // closing bracket or brace
 	}
 }
