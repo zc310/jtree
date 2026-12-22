@@ -104,6 +104,22 @@ go test -run '^$' -bench '^BenchmarkQuickInteger$' -cpu=1 -benchtime=200ms
 | `9223372036854775808` | 99.73 ns | 36.24 ns | 2 → 0 |
 | 缺失 | 33.92 ns | 7.41 ns | 1 → 0 |
 
+### 从已有树读取整数
+
+Go 1.28rc1，Linux amd64，单线程，前后各测一次。`Get[T]` 从已解析对象读取
+一个字段，包含路径查找和类型转换，不含文档解析。切片包含 99 个
+`9007199254740993` 和一个 `1`。
+
+```sh
+go test -run '^$' -bench '^BenchmarkGetInteger$' -benchmem -cpu=1 -benchtime=250ms
+```
+
+| 目标类型 | 优化前 | 直接转换后 | B/op（前 → 后） | 分配次数（前 → 后） |
+| --- | ---: | ---: | ---: | ---: |
+| `uint64` 最大值 | 228.4 ns | 30.93 ns | 32 → 0 | 2 → 0 |
+| `int32` 负数 | 158.7 ns | 18.05 ns | 16 → 0 | 2 → 0 |
+| `[]uint64` | 7074 ns | 2187 ns | 6464 → 896 | 18 → 1 |
+
 ## 复用 Reader 输入缓冲区
 
 Go 1.28rc1，Linux amd64，单线程。`BenchmarkDecodeReader` 在预热后重复读取

@@ -192,6 +192,10 @@ for _, item := range obj.GetArray("items") {
 泛型读取强类型数组时，任一元素转换失败则整个结果回退。结构体和 map 按
 `encoding/json` 的规则解码。
 
+`Get[uint64](obj, "id")` 和 `Get[[]uint64](obj, "ids")` 直接从整数文本读取，
+保留完整的 64 位精度。数字字符串、小数、指数形式和超出目标类型范围的整数
+都会触发默认值。`Get[[]byte]` 读取的是 0 到 255 的整数数组。
+
 需要区分失败原因时，`Get(path)` 返回 `(*Value, found, error)`：
 
 - 字段不存在或数组下标超出范围：`found == false`，`error == nil`。

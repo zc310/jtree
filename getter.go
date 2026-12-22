@@ -85,9 +85,23 @@ func readInto[T any](v *Value, dst *T) bool {
 		*out = n
 		return err == nil
 	case *int64:
-		n, err := v.Int64()
-		*out = n
-		return err == nil
+		return readSigned(v, out, 64)
+	case *int32:
+		return readSigned(v, out, 32)
+	case *int16:
+		return readSigned(v, out, 16)
+	case *int8:
+		return readSigned(v, out, 8)
+	case *uint:
+		return readUnsigned(v, out, strconv.IntSize)
+	case *uint64:
+		return readUnsigned(v, out, 64)
+	case *uint32:
+		return readUnsigned(v, out, 32)
+	case *uint16:
+		return readUnsigned(v, out, 16)
+	case *uint8:
+		return readUnsigned(v, out, 8)
 	case *float64:
 		n, err := v.Float64()
 		*out = n
@@ -113,6 +127,22 @@ func readInto[T any](v *Value, dst *T) bool {
 	case *[]int:
 		return readSlice(v, out)
 	case *[]int64:
+		return readSlice(v, out)
+	case *[]int32:
+		return readSlice(v, out)
+	case *[]int16:
+		return readSlice(v, out)
+	case *[]int8:
+		return readSlice(v, out)
+	case *[]uint:
+		return readSlice(v, out)
+	case *[]uint64:
+		return readSlice(v, out)
+	case *[]uint32:
+		return readSlice(v, out)
+	case *[]uint16:
+		return readSlice(v, out)
+	case *[]uint8:
 		return readSlice(v, out)
 	case *[]float64:
 		return readSlice(v, out)
@@ -151,6 +181,24 @@ func readInto[T any](v *Value, dst *T) bool {
 	}
 	*dst = decoded
 	return true
+}
+
+func readSigned[T int8 | int16 | int32 | int64](v *Value, dst *T, bits int) bool {
+	if v.kind != KindNumber {
+		return false
+	}
+	n, err := strconv.ParseInt(v.text, 10, bits)
+	*dst = T(n)
+	return err == nil
+}
+
+func readUnsigned[T uint | uint8 | uint16 | uint32 | uint64](v *Value, dst *T, bits int) bool {
+	if v.kind != KindNumber {
+		return false
+	}
+	n, err := strconv.ParseUint(v.text, 10, bits)
+	*dst = T(n)
+	return err == nil
 }
 
 func readSlice[T any](v *Value, dst *[]T) bool {

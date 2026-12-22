@@ -1,9 +1,90 @@
 package jtree
 
 import (
+	"encoding/json"
 	"reflect"
+	"strings"
 	"testing"
 )
+
+func checkIntegerGetter[T comparable](t *testing.T, v *Value, text string, fallback T) {
+	t.Helper()
+	var want T
+	if json.Unmarshal([]byte(text), &want) != nil {
+		want = fallback
+	}
+	if got := Get(v, "", fallback); got != want {
+		t.Fatalf("%T(%s): got %v, want %v", want, text, got, want)
+	}
+}
+
+func FuzzIntegerGetters(f *testing.F) {
+	for _, s := range []string{"-0", "0", "1.0", "1e2", `"1"`, "true", "-129", "127", "128",
+		"255", "256", "-32768", "32768", "65535", "65536", "-2147483648", "2147483648",
+		"4294967296", "-9223372036854775808", "9223372036854775808", "18446744073709551615",
+		"18446744073709551616"} {
+		f.Add(s)
+	}
+	f.Fuzz(func(t *testing.T, text string) {
+		v, err := Parse(text)
+		if err != nil || v.IsNull() {
+			return
+		}
+		checkIntegerGetter(t, v, text, int8(7))
+		checkIntegerGetter(t, v, text, int16(7))
+		checkIntegerGetter(t, v, text, int32(7))
+		checkIntegerGetter(t, v, text, int64(7))
+		checkIntegerGetter(t, v, text, uint(7))
+		checkIntegerGetter(t, v, text, uint8(7))
+		checkIntegerGetter(t, v, text, uint16(7))
+		checkIntegerGetter(t, v, text, uint32(7))
+		checkIntegerGetter(t, v, text, uint64(7))
+	})
+}
+
+func TestIntegerSliceGetters(t *testing.T) {
+	v := mustParse(t, `{"ids":[0,18446744073709551615],"bytes":[0,255],"empty":[],"signed":[-128,127]}`)
+	if !reflect.DeepEqual(Get[[]uint64](v, "ids"), []uint64{0, ^uint64(0)}) ||
+		!reflect.DeepEqual(Get[[]byte](v, "bytes"), []byte{0, 255}) ||
+		!reflect.DeepEqual(Get[[]int8](v, "signed"), []int8{-128, 127}) ||
+		Get[[]uint32](v, "empty") == nil {
+		t.Fatal("incorrect integer slice")
+	}
+	for _, s := range []string{`[1,256,2]`, `[1,-0]`, `[1,null]`, `[1,"2"]`, `[1,2.0]`, `"AQI="`} {
+		if got := Get(mustParse(t, s), "", []byte{42}); !reflect.DeepEqual(got, []byte{42}) {
+			t.Errorf("%s: got %v instead of default", s, got)
+		}
+	}
+}
+
+func BenchmarkGetInteger(b *testing.B) {
+	v, err := Parse(`{"id":18446744073709551615,"code":-123,"ids":[` +
+		strings.Repeat("9007199254740993,", 99) + `1]}`)
+	if err != nil {
+		b.Fatal(err)
+	}
+	b.Run("Uint64", func(b *testing.B) {
+		for i := 0; i < b.N; i++ {
+			if Get[uint64](v, "id") != ^uint64(0) {
+				b.Fatal("bad id")
+			}
+		}
+	})
+	b.Run("Int32", func(b *testing.B) {
+		for i := 0; i < b.N; i++ {
+			if Get[int32](v, "code") != -123 {
+				b.Fatal("bad code")
+			}
+		}
+	})
+	b.Run("Uint64Slice", func(b *testing.B) {
+		for i := 0; i < b.N; i++ {
+			if len(Get[[]uint64](v, "ids")) != 100 {
+				b.Fatal("bad ids")
+			}
+		}
+	})
+}
 
 func TestConvenienceGetters(t *testing.T) {
 	v, err := Parse(`{"n":42,"s":"42","b":false,"f":1.5,"null":null,
