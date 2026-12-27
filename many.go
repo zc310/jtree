@@ -69,6 +69,7 @@ func (p PathSet) GetMany(data []byte) ([][]byte, error) {
 
 // GetManyInto is like [PathSet.GetMany] but reuses dst's backing array
 // when possible. Results replace previous entries and reference data.
+// Reuse clears unused entries through cap(dst), even for dst[:0].
 // Invalid JSON returns nil and leaves dst unchanged.
 func (p PathSet) GetManyInto(dst [][]byte, data []byte) ([][]byte, error) {
 	if !ValidBytes(data) {
@@ -77,10 +78,11 @@ func (p PathSet) GetManyInto(dst [][]byte, data []byte) ([][]byte, error) {
 	if cap(dst) < p.size || dst == nil {
 		dst = make([][]byte, p.size)
 	} else {
-		dst = dst[:p.size]
+		dst = dst[:cap(dst)]
 		for i := range dst {
 			dst[i] = nil
 		}
+		dst = dst[:p.size]
 	}
 	if p.size > 0 {
 		s := quickScanner{data: data}

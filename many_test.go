@@ -36,6 +36,32 @@ func TestPathSetReuse(t *testing.T) {
 	}
 }
 
+func TestPathSetShrink(t *testing.T) {
+	full, err := CompilePaths("", "id", "name")
+	if err != nil {
+		t.Fatal(err)
+	}
+	one, err := CompilePaths("id")
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := []byte(`{"id":1,"name":"old"}`)
+	next := []byte(`{"id":2}`)
+	dst := make([][]byte, 3)
+	for i := 0; i < 2; i++ {
+		if _, err := full.GetManyInto(dst, old); err != nil {
+			t.Fatal(err)
+		}
+		out, err := one.GetManyInto(dst[:0], next)
+		if err != nil || len(out) != 1 || string(dst[0]) != "2" || dst[1] != nil || dst[2] != nil {
+			t.Fatalf("shrink: %q, %v", dst, err)
+		}
+		if out, err = (PathSet{}).GetManyInto(out, next); err != nil || len(out) != 0 || dst[0] != nil {
+			t.Fatalf("empty: %q, %v", dst, err)
+		}
+	}
+}
+
 func TestPathSetConcurrent(t *testing.T) {
 	paths := make([]string, 130)
 	for i := range paths {
