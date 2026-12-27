@@ -32,7 +32,8 @@ func DiffBytes(before, after []byte) ([]Change, error) {
 // DiffBytesInto compares two complete documents like [DiffBytes], reusing p
 // and replacing dst's contents. Use the returned slice; it may have grown.
 // Changes survive reuse of p and both input buffers. Copy the slice before
-// reusing dst to retain an earlier result. On error dst is unchanged.
+// reusing dst to retain an earlier result. Unused entries through cap(dst)
+// are cleared on success. On error dst is unchanged.
 func (p *Parser) DiffBytesInto(dst []Change, before, after []byte) ([]Change, error) {
 	left, right, err := p.parseDiffBytes(before, after)
 	if err != nil {
@@ -40,6 +41,7 @@ func (p *Parser) DiffBytesInto(dst []Change, before, after []byte) ([]Change, er
 	}
 	changes := diffTrees(dst[:0], left, right, true)
 	// A shorter result must not keep old replacement subtrees alive.
+	dst = dst[:cap(dst)]
 	for i := len(changes); i < len(dst); i++ {
 		dst[i] = Change{}
 	}

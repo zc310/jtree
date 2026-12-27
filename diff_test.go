@@ -105,7 +105,7 @@ func TestDiffBytesInto(t *testing.T) {
 		checkDiff(t, before, after, changes)
 	}
 	p.Release()
-	empty, err := p.DiffBytesInto(changes, []byte(before), []byte(before))
+	empty, err := p.DiffBytesInto(changes[:0], []byte(before), []byte(before))
 	if err != nil || len(empty) != 0 || cap(empty) != cap(changes) {
 		t.Fatalf("empty diff: %v, %v", empty, err)
 	}
