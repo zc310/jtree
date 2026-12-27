@@ -239,6 +239,11 @@ for _, item := range obj.GetArray("items") {
 `Delete(path)` 返回是否删除成功。删除数组元素会移动其后的元素；空路径
 不能删除。如果要将当前值设为 null，可以使用 `Set("", nil)`。
 
+`public, err := obj.Pick("id", "name")` 只保留指定的顶层键；
+`safe, err := obj.Omit("password", "token")` 排除指定的顶层键。两者都按原始键名匹配，
+忽略缺失的键，返回独立的深拷贝。`Pick()` 返回空对象，`Omit()` 复制完整对象。
+非对象接收者会返回错误。
+
 对于不想按路径解释的字段名，可以使用 `Lookup(key)` 精确读取，例如：
 `obj.Lookup("a.b")`。`Keys()` 返回按字典序排列的对象键；数组可以使用
 `Len()`、`At(index)` 和 `Append(value)`。
