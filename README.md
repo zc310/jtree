@@ -181,6 +181,8 @@ fmt.Println(string(data)) // {"user":{"@id":"001","age":28,"skill":["Go","Java"]
 name := obj.GetString("user.name", "匿名")
 age := obj.GetInt("user.age", 18)
 id := obj.GetInt64("user.id")
+unsignedID := obj.GetUint64("user.id") // 仅接受 uint64 范围内的无符号整数
+created := obj.GetTime("created_at") // RFC 3339 字符串，可含小数秒
 price := obj.GetFloat("items[0].price")
 active := obj.GetBool("user.active", true)
 ids := jtree.Get[[]int](obj, "ids")

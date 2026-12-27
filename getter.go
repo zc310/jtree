@@ -5,6 +5,7 @@ import (
 	"reflect"
 	"strconv"
 	"strings"
+	"time"
 	"unicode/utf8"
 )
 
@@ -16,6 +17,16 @@ func (v *Value) GetInt(path string, def ...int) int {
 // GetInt64 reads an int64 at path, defaulting as described by Get.
 func (v *Value) GetInt64(path string, def ...int64) int64 {
 	return Get[int64](v, path, def...)
+}
+
+// GetUint64 reads an unsigned integer at path, defaulting as described by Get.
+func (v *Value) GetUint64(path string, def ...uint64) uint64 {
+	return Get[uint64](v, path, def...)
+}
+
+// GetTime reads an RFC 3339 string at path, defaulting as described by Get.
+func (v *Value) GetTime(path string, def ...time.Time) time.Time {
+	return Get[time.Time](v, path, def...)
 }
 
 // GetFloat reads a number at path, defaulting as described by Get.
@@ -134,6 +145,13 @@ func readInto[T any](v *Value, dst *T) bool {
 		return readUnsigned(v, out, strconv.IntSize)
 	case *uint64:
 		return readUnsigned(v, out, 64)
+	case *time.Time:
+		if v.kind != KindString {
+			return false
+		}
+		t, err := time.Parse(time.RFC3339, v.text)
+		*out = t
+		return err == nil
 	case *uint32:
 		return readUnsigned(v, out, 32)
 	case *uint16:
