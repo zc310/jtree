@@ -210,6 +210,35 @@ func resolveParts(v *Value, parts []pathPart) (*Value, bool, error) {
 	return cursor.node, true, nil
 }
 
+// GetOrSet returns the existing node, including JSON null, or stores a copy
+// of value using [Value.Set] rules and returns the newly stored node.
+func (v *Value) GetOrSet(path string, value any) (*Value, error) {
+	if v == nil {
+		return nil, ErrNilValue
+	}
+	var inline [8]pathPart
+	parts, err := parsePath(path, inline[:0])
+	if err != nil {
+		return nil, err
+	}
+	p := Path{parts: parts}
+	if node, ok, err := p.Get(v); err != nil || ok {
+		return node, err
+	}
+	item, err := New(value)
+	if err != nil {
+		return nil, err
+	}
+	// A custom marshaler may have populated the path during conversion.
+	if node, ok, err := p.Get(v); err != nil || ok {
+		return node, err
+	}
+	if err := p.setItem(v, item); err != nil {
+		return nil, err
+	}
+	return item, nil
+}
+
 // Set assigns a JSON-convertible value at path. Missing intermediate objects
 // and arrays are created. An array index can address an existing element or
 // equal its length to append; gaps are not permitted. Negative indexes

@@ -226,6 +226,9 @@ for _, item := range obj.GetArray("items") {
 设置空路径会替换当前值。`Set` 自身失败时不会修改树；传入值的自定义
 `MarshalJSON` 若有副作用，则由其自身负责。
 
+`node, err := obj.GetOrSet("name", "default")` 仅在路径缺失时按 `Set` 规则写入默认值。
+已有的 null 也会保留。返回的节点属于原树。
+
 零值 `var v jtree.Value` 表示 JSON null，`v.Get("a")` 和 `v.Set("a", 1)`
 都会返回 `ErrTypeMismatch`。可先用 `v.Set("", jtree.NewObject())` 初始化根对象。
 
