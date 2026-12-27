@@ -387,8 +387,9 @@ func (v *Value) Clone() *Value {
 		out.borrowed = false
 		return &out
 	}
-	var text strings.Builder
-	return cloneValue(v, make(map[*Value]*Value), &text)
+	width, _ := v.Len()
+	c := treeCloner{seen: make(map[*Value]*Value, minInt(width, 1024))}
+	return c.copy(v)
 }
 
 const (
@@ -418,37 +419,55 @@ func cloneText(v *Value, s string, buf *strings.Builder) string {
 	return buf.String()[start:]
 }
 
-func cloneValue(v *Value, seen map[*Value]*Value, text *strings.Builder) *Value {
+type treeCloner struct {
+	seen map[*Value]*Value
+	text strings.Builder
+	free []Value
+}
+
+func (c *treeCloner) copy(v *Value) *Value {
 	if v == nil {
 		return nil
 	}
-	if cloned, ok := seen[v]; ok {
+	if cloned, ok := c.seen[v]; ok {
 		return cloned
 	}
-	cloned := &Value{kind: v.kind, boolean: v.boolean, sizeHint: v.sizeHint}
-	seen[v] = cloned
+	// Pack leaves only, so retaining a leaf cannot pin sibling subtrees.
+	// Start with individual allocations for small documents.
+	var cloned *Value
+	if v.kind == KindObject || v.kind == KindArray || len(c.seen) < 8 {
+		cloned = new(Value)
+	} else {
+		if len(c.free) == 0 {
+			c.free = make([]Value, minInt(32, len(c.seen)))
+		}
+		cloned, c.free = &c.free[0], c.free[1:]
+	}
+	cloned.kind, cloned.boolean, cloned.sizeHint = v.kind, v.boolean, v.sizeHint
+	c.seen[v] = cloned
+	text := &c.text
 	switch v.kind {
 	case KindObject:
 		if f, ok := v.data.(*fields); ok {
 			out := make(fields, len(*f))
 			cloned.data = &out
 			for i, entry := range *f {
-				out[i] = field{cloneText(v, entry.key, text), cloneValue(entry.value, seen, text)}
+				out[i] = field{cloneText(v, entry.key, text), c.copy(entry.value)}
 			}
 			break
 		}
 		obj := v.data.(map[string]*Value)
-		c := make(map[string]*Value, len(obj))
-		cloned.data = c
+		out := make(map[string]*Value, len(obj))
+		cloned.data = out
 		for key, child := range obj {
-			c[cloneText(v, key, text)] = cloneValue(child, seen, text)
+			out[cloneText(v, key, text)] = c.copy(child)
 		}
 	case KindArray:
 		arr := v.data.([]*Value)
 		values := make([]*Value, len(arr))
 		cloned.data = values
 		for i, child := range arr {
-			values[i] = cloneValue(child, seen, text)
+			values[i] = c.copy(child)
 		}
 	default:
 		cloned.text = cloneText(v, v.text, text)
