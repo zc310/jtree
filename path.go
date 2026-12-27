@@ -239,6 +239,33 @@ func (v *Value) GetOrSet(path string, value any) (*Value, error) {
 	return item, nil
 }
 
+// Increment adds delta to an integer and returns the new value. Missing
+// paths start at zero and follow [Value.Set] rules. Invalid operands and
+// int64 overflow leave the tree unchanged.
+func (v *Value) Increment(path string, delta int64) (int64, error) {
+	node, found, err := v.Get(path)
+	if err != nil {
+		return 0, err
+	}
+	if !found {
+		if err := v.Set(path, delta); err != nil {
+			return 0, err
+		}
+		return delta, nil
+	}
+	old, err := node.Int64()
+	if err != nil {
+		return 0, err
+	}
+	next := old + delta
+	if (delta > 0 && next < old) || (delta < 0 && next > old) {
+		return 0, fmt.Errorf("jtree: increment %q: %w", path, strconv.ErrRange)
+	}
+	node.text = strconv.FormatInt(next, 10)
+	node.borrowed = false
+	return next, nil
+}
+
 // Set assigns a JSON-convertible value at path. Missing intermediate objects
 // and arrays are created. An array index can address an existing element or
 // equal its length to append; gaps are not permitted. Negative indexes

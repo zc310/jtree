@@ -229,6 +229,10 @@ for _, item := range obj.GetArray("items") {
 `node, err := obj.GetOrSet("name", "default")` 仅在路径缺失时按 `Set` 规则写入默认值。
 已有的 null 也会保留。返回的节点属于原树。
 
+`count, err := obj.Increment("count", 1)` 返回累加后的 `int64`。缺失时从零开始，
+负增量可用于递减。已有值必须是 `int64` 范围内的整数，溢出或类型错误时保持原值。
+并发修改同一棵树需要调用方加锁。
+
 零值 `var v jtree.Value` 表示 JSON null，`v.Get("a")` 和 `v.Set("a", 1)`
 都会返回 `ErrTypeMismatch`。可先用 `v.Set("", jtree.NewObject())` 初始化根对象。
 
