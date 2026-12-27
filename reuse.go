@@ -13,7 +13,7 @@ import (
 // the next parsing call, even if that call fails. Clone nodes before keeping them.
 // Do not copy a Parser after first use or use it concurrently.
 type Parser struct {
-	input      bytes.Buffer // shared by byte, reader and stream parsing
+	input      bytes.Buffer // shared by byte and reader parsing
 	values     blocks[Value]
 	fields     blocks[field]
 	headers    blocks[fields]
@@ -132,7 +132,7 @@ func parsePair(p *Parser, a, b, first, second string) (*Value, *Value, error) {
 
 // readOnlyString borrows data using the shared pointer and length prefix
 // of slice and string headers. The string must not outlive the immutable
-// use of data. In particular, never pass it across a user callback.
+// use of data. Across callbacks the owner must guarantee immutable storage.
 func readOnlyString(data []byte) string {
 	return *(*string)(unsafe.Pointer(&data))
 }

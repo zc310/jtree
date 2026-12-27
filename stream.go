@@ -36,30 +36,35 @@ func (p *Parser) DecodeEach(r io.Reader, visit func(int, *Value) error) error {
 }
 
 // Let encoding/json frame the next value without an intermediate RawMessage.
-// The decoder owns data, so keep our own copy before returning to it.
+// The decoder owns data until UnmarshalJSON returns. Run the visitor inside
+// that window so a reusable parser needs no second copy of the element.
 type streamValue struct {
-	parser *Parser
-	depth  int
-	value  *Value
+	parser   *Parser
+	depth    int
+	index    int
+	visit    func(int, *Value) error
+	visitErr error
 }
 
 func (s *streamValue) UnmarshalJSON(data []byte) error {
 	j := jsonParser{reuse: s.parser}
 	if p := s.parser; p != nil {
-		p.reset()
-		j.data, j.borrowed = p.copyInput(data), true
+		defer p.Reset()
+		j.data, j.borrowed = readOnlyString(data), true
 	} else {
 		j.data = string(data)
 	}
 	v, err := j.parseAtDepth(s.depth)
-	s.value = v
-	return err
+	if err != nil {
+		return err
+	}
+	s.visitErr = s.visit(s.index, v)
+	return nil
 }
 
 func decodeStream(p *Parser, r io.Reader, array bool, visit func(int, *Value) error) error {
 	if p != nil {
 		p.Reset()
-		defer p.Reset()
 	}
 	if r == nil {
 		return errors.New("jtree: nil reader")
@@ -69,7 +74,7 @@ func decodeStream(p *Parser, r io.Reader, array bool, visit func(int, *Value) er
 	}
 	dec := json.NewDecoder(r)
 	dec.UseNumber()
-	item := streamValue{parser: p}
+	item := streamValue{parser: p, visit: visit}
 	if array {
 		first, err := dec.Token()
 		if err != nil {
@@ -80,23 +85,21 @@ func decodeStream(p *Parser, r io.Reader, array bool, visit func(int, *Value) er
 		}
 		item.depth = 1
 	}
-	index := 0
 	for !array || dec.More() {
 		if err := dec.Decode(&item); err != nil {
 			if !array && err == io.EOF {
 				return nil
 			}
-			return streamError(index, err)
+			return streamError(item.index, err)
 		}
-		if err := visit(index, item.value); err != nil {
-			return err
+		if item.visitErr != nil {
+			return item.visitErr
 		}
-		item.value = nil
-		index++
+		item.index++
 	}
 	end, err := dec.Token()
 	if err != nil {
-		return streamError(index, err)
+		return streamError(item.index, err)
 	}
 	if end != json.Delim(']') {
 		return errors.New("jtree: expected end of JSON array")

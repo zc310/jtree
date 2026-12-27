@@ -189,6 +189,40 @@ func TestStreamLargeElement(t *testing.T) {
 	}
 }
 
+func TestStreamBorrowedElement(t *testing.T) {
+	var p Parser
+	text := strings.Repeat("x", 128<<10)
+	var saved *Value
+	err := p.DecodeArray(strings.NewReader(`[{"k":"`+text+`"},{"k":"`+strings.Repeat("y", len(text))+`"}]`), func(i int, v *Value) error {
+		if i == 0 {
+			saved = v.Clone()
+		}
+		if p.input.Cap() != 0 {
+			t.Fatal("allocated a second input buffer")
+		}
+		return nil
+	})
+	if err != nil || saved.GetString("k") != text {
+		t.Fatalf("borrowed element: %v", err)
+	}
+	err = p.DecodeEach(strings.NewReader(`1 2`), func(int, *Value) error { return io.EOF })
+	if err != io.EOF || p.values.used != 0 {
+		t.Fatalf("visitor error or cleanup: %v", err)
+	}
+}
+
+func BenchmarkStreamLargeElement(b *testing.B) {
+	input := `["` + strings.Repeat("x", 1<<20) + `",0]`
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		var p Parser
+		if err := p.DecodeArray(strings.NewReader(input), func(int, *Value) error { return nil }); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
+
 func BenchmarkDecodeArray(b *testing.B) {
 	const row = `{"id":123,"name":"Alice","active":true}`
 	input := "[" + strings.Repeat(row+",", 999) + row + "]"

@@ -822,7 +822,8 @@ err := parser.DecodeArray(reader, func(index int, item *jtree.Value) error {
 
 包级 `jtree.DecodeArray` 和 `jtree.DecodeEach` 为每个值创建独立的树，可直接
 保存节点。`Parser` 方法会复用存储，需要保留的节点请在回调内调用 `Clone()`。
-回调期间不要用同一个 `Parser` 解析其他数据。
+回调期间不要用同一个 `Parser` 解析其他数据。`Parser` 直接借用解码器的当前元素缓冲区，
+回调结束后节点立即失效。解码器仍需容纳最大的单个元素。
 
 ## 复用解析器
 
