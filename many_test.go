@@ -147,6 +147,23 @@ func TestBatchNegativeOffsets(t *testing.T) {
 	}
 }
 
+func TestBatchTerminalViews(t *testing.T) {
+	doc := `{"a":{"b":[{"id":1,"tail":true},2]},"end":3}`
+	data := []byte("\t" + doc + "\n")
+	for _, paths := range [][]string{{""}, {"a.b[0].id"}, {"a.b[0].id", "a"}, {"a.b[0].id", "end"}, {"a.b[0].id", ""}} {
+		out, err := GetMany(data, paths...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i, path := range paths {
+			want := map[string]string{"": doc, "a": `{"b":[{"id":1,"tail":true},2]}`, "a.b[0].id": "1", "end": "3"}[path]
+			if string(out[i]) != want {
+				t.Fatalf("%v: %s = %s", paths, path, out[i])
+			}
+		}
+	}
+}
+
 func BenchmarkBatchPrefix(b *testing.B) {
 	obj := `{"id":1,"name":"go",` + strings.Repeat(`"other":42,`, 999) + `"end":2}`
 	arr := `[1,2,` + strings.Repeat(`42,`, 999) + `3]`
@@ -154,6 +171,8 @@ func BenchmarkBatchPrefix(b *testing.B) {
 		name, doc, first, second string
 	}{
 		{"Object", obj, "id", "name"},
+		{"Root", obj, "", ""},
+		{"NestedPrefix", `{"obj":` + obj + `,"end":3}`, "obj.id", "obj.name"},
 		{"Nested", `{"obj":` + obj + `,"end":3}`, "obj.id", "end"},
 		{"Array", arr, "[0]", "[1]"},
 		{"Negative", arr, "[0]", "[-1]"},

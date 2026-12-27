@@ -86,7 +86,7 @@ func (p PathSet) GetManyInto(dst [][]byte, data []byte) ([][]byte, error) {
 	}
 	if p.size > 0 {
 		s := quickScanner{data: data}
-		s.selectValues(p.root, dst, 0)
+		s.selectValues(p.root, dst, 0, true)
 	}
 	return dst, nil
 }
@@ -102,9 +102,15 @@ type selection struct {
 
 // Input has already been validated. Visit shared prefixes once, skipping
 // entire unrelated subtrees with the same scanner as GetRaw.
-func (s *quickScanner) selectValues(node *selection, out [][]byte, depth int) {
+// terminal means no caller needs the cursor to locate a sibling or finish
+// an enclosing raw view.
+func (s *quickScanner) selectValues(node *selection, out [][]byte, depth int, terminal bool) {
 	c := s.next()
 	start := s.pos
+	if depth == 0 && len(node.keys) == 0 && len(node.indexes) == 0 {
+		s.finishSelection(0)
+		goto emit
+	}
 	if c != '[' && c != '{' {
 		s.skipPrimitive(c)
 	} else if c == '{' && len(node.keys) == 0 || c == '[' && len(node.indexes) == 0 {
@@ -193,7 +199,11 @@ func (s *quickScanner) selectValues(node *selection, out [][]byte, depth int) {
 				}
 				continue
 			}
-			s.selectValues(child, out, depth+1)
+			last := terminal && remaining == 1 && len(node.results) == 0
+			s.selectValues(child, out, depth+1, last)
+			if last {
+				return
+			}
 			// Duplicate keys have child == nil. Negative indexes stay
 			// outstanding until we know the array's full length.
 			remaining--
@@ -208,7 +218,7 @@ func (s *quickScanner) selectValues(node *selection, out [][]byte, depth int) {
 			for index, child := range node.indexes {
 				if index < 0 && index >= -count {
 					s.pos = offsets[(count+index)%len(offsets)]
-					s.selectValues(child, out, depth+1)
+					s.selectValues(child, out, depth+1, false)
 				}
 			}
 			s.pos = end
