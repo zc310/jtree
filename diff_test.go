@@ -152,6 +152,16 @@ func BenchmarkCreatePatchBuffers(b *testing.B) {
 	}
 }
 
+func TestDiffWideOrder(t *testing.T) {
+	before := `{"a":1,"b":2,"c":3,"d":4,"e":5,"f":6,"g":7,"h":8,"i":9,"z":{"v":{"n":1}}}`
+	after := `{"a":1,"b":2,"c":3,"d":4,"e":5,"f":6,"g":7,"h":8,"j":9,"z":{"v":{"n":1.0}}}`
+	changes, err := Diff(before, after)
+	if err != nil || len(changes) != 3 || changes[0].Path() != "i" || changes[1].Path() != "j" || changes[2].Path() != "z.v.n" {
+		t.Fatalf("changes: %v, %v", changes, err)
+	}
+	checkDiff(t, before, after, changes)
+}
+
 func BenchmarkDiffObjects(b *testing.B) {
 	before, after := diffObjectDocs()
 	for _, mode := range []string{"Diff", "CreatePatch", "CreateMergePatch"} {

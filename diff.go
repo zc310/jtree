@@ -177,6 +177,33 @@ func (m *sortedMembers) next() (field, bool) {
 // Visit potentially different members in lexical order. A nil side denotes
 // an absent member; explicit JSON null is a non-nil Value.
 func compareMembers(left, right *Value, visit func(string, *Value, *Value) error) error {
+	if left != nil && right != nil {
+		a, aMap := left.data.(map[string]*Value)
+		b, bMap := right.data.(map[string]*Value)
+		if aMap && bMap {
+			// Only sort candidates. Use the right key for shared members
+			// because merge patches copy keys according to their owner.
+			var inline [8]string
+			keys := inline[:0]
+			for key, next := range b {
+				if !sameSmallValue(a[key], next, 2) {
+					keys = append(keys, key)
+				}
+			}
+			for key := range a {
+				if _, ok := b[key]; !ok {
+					keys = append(keys, key)
+				}
+			}
+			sort.Strings(keys)
+			for _, key := range keys {
+				if err := visit(key, a[key], b[key]); err != nil {
+					return err
+				}
+			}
+			return nil
+		}
+	}
 	a, b := membersOf(left), membersOf(right)
 	x, hasX := a.next()
 	y, hasY := b.next()
@@ -205,6 +232,31 @@ func compareMembers(left, right *Value, visit func(string, *Value, *Value) error
 		}
 	}
 	return nil
+}
+
+// Bound the lookahead so a deep change doesn't trigger repeated full walks.
+func sameSmallValue(a, b *Value, depth int) bool {
+	if a == b {
+		return true
+	}
+	if a == nil || b == nil || a.kind != b.kind || a.kind == KindArray {
+		return false
+	}
+	if a.kind != KindObject {
+		return a.text == b.text && a.boolean == b.boolean
+	}
+	x, _ := a.data.(*fields)
+	y, _ := b.data.(*fields)
+	if depth == 0 || x == nil || y == nil || len(*x) != len(*y) {
+		return false
+	}
+	for i, f := range *x {
+		g := (*y)[i]
+		if f.key != g.key || !sameSmallValue(f.value, g.value, depth-1) {
+			return false
+		}
+	}
+	return true
 }
 
 func (d *differ) object(path []byte, left, right *Value) {
