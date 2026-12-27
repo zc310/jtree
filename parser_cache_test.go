@@ -62,6 +62,35 @@ func TestParserCacheLifecycle(t *testing.T) {
 	}
 }
 
+func TestParserClearsPartialTrees(t *testing.T) {
+	var p Parser
+	doc := `[` + strings.Repeat(`{"key":"value"},`, 1024) + `null]`
+	for _, run := range []func() error{
+		func() error { _, err := p.Parse(doc + `!`); return err },
+		func() error { _, err := p.ParseBytes([]byte(doc[:len(doc)-1])); return err },
+		func() error { _, err := p.Decode(strings.NewReader(`[1,`)); return err },
+		func() error { _, err := p.DecodeLimit(strings.NewReader(doc), 50); return err },
+		func() error { _, err := p.DiffBytesInto(nil, []byte(doc), []byte(`{`)); return err },
+		func() error { _, err := p.ParseXML(`<a><b>text</b>`); return err },
+		func() error { return p.DecodeArray(strings.NewReader(`[1,`), func(int, *Value) error { return nil }) },
+	} {
+		if _, err := p.ParseBytes([]byte(doc)); err != nil {
+			t.Fatal(err)
+		}
+		if err := run(); err == nil {
+			t.Fatal("expected failure")
+		} else if p.values.used+p.fields.used+p.headers.used+p.usedArrays+p.input.Len() != 0 {
+			t.Fatalf("retained partial tree after %v", err)
+		}
+		if v, err := p.Parse(`{"ok":1}`); err != nil || mustJSON(t, v) != `{"ok":1}` {
+			t.Fatalf("reuse: %v", err)
+		}
+	}
+	if err := p.DecodeEach(strings.NewReader(""), func(int, *Value) error { return nil }); err != nil || p.values.used != 0 {
+		t.Fatalf("empty stream: %v", err)
+	}
+}
+
 func TestParserResetAllocations(t *testing.T) {
 	var p Parser
 	data := []byte(`[1,2,3,4]`)

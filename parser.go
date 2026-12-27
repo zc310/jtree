@@ -33,12 +33,17 @@ func (p *jsonParser) parse() (*Value, error) {
 
 func (p *jsonParser) parseAtDepth(depth int) (*Value, error) {
 	value, err := p.parseValue(depth)
-	if err != nil {
-		return nil, err
+	if err == nil {
+		p.skipSpace()
+		if p.pos != len(p.data) {
+			err = p.errorf("unexpected data after top-level value")
+		}
 	}
-	p.skipSpace()
-	if p.pos != len(p.data) {
-		return nil, p.errorf("unexpected data after top-level value")
+	if err != nil {
+		if p.reuse != nil {
+			p.reuse.Reset()
+		}
+		return nil, err
 	}
 	// Bound speculative allocation for whitespace-heavy or later edited trees.
 	if value.kind == KindObject || value.kind == KindArray {

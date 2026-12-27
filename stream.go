@@ -57,6 +57,10 @@ func (s *streamValue) UnmarshalJSON(data []byte) error {
 }
 
 func decodeStream(p *Parser, r io.Reader, array bool, visit func(int, *Value) error) error {
+	if p != nil {
+		p.Reset()
+		defer p.Reset()
+	}
 	if r == nil {
 		return errors.New("jtree: nil reader")
 	}

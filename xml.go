@@ -50,8 +50,12 @@ func (p *Parser) ParseXMLBytes(data []byte, opts ...XMLOptions) (*Value, error) 
 
 // DecodeXML is like DecodeXML but reuses Parser storage.
 func (p *Parser) DecodeXML(r io.Reader, opts ...XMLOptions) (*Value, error) {
-	p.reset()
-	return decodeXML(p, r, opts)
+	p.Reset()
+	v, err := decodeXML(p, r, opts)
+	if err != nil {
+		p.Reset()
+	}
+	return v, err
 }
 
 const xmlMaxDepth = 1024

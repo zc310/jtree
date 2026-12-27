@@ -60,13 +60,13 @@ func Decode(reader io.Reader) (*Value, error) {
 // It reuses p's input buffer and tree storage. Clone the result before the
 // next parsing call. For incremental processing use DecodeArray or DecodeEach.
 func (p *Parser) Decode(reader io.Reader) (*Value, error) {
-	p.reset()
+	p.Reset()
 	if reader == nil {
 		return nil, fmt.Errorf("jtree: nil reader")
 	}
-	p.input.Reset()
 	_, err := io.Copy(&p.input, reader)
 	if err != nil {
+		p.input.Reset()
 		return nil, fmt.Errorf("jtree: read JSON: %w", err)
 	}
 	return (&jsonParser{data: readOnlyString(p.input.Bytes()), borrowed: true, reuse: p}).parse()
