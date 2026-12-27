@@ -99,7 +99,77 @@ func marshalBatch(dst []byte, v *Value, changes []Change) ([]byte, error) {
 			err = applyEdit(v, Path{parts: parts}, change.op, change.newKey, change.values)
 		}
 		if err != nil {
-			return nil, fmt.Errorf("jtree: change %d at %q: %w", i+1, change.path, err)
+			return nil, changeError(i, change, err)
+		}
+	}
+	return v.MarshalTo(dst)
+}
+
+func changeError(i int, c Change, err error) error {
+	return fmt.Errorf("jtree: change %d at %q: %w", i+1, c.path, err)
+}
+
+// ChangeSet holds ordered edits with precompiled paths. Its zero value
+// performs no edits. Concurrent use requires concurrency-safe change values.
+type ChangeSet struct {
+	steps []compiledChange
+}
+
+type compiledChange struct {
+	Change
+	target Path
+}
+
+// CompileChanges checks operations and path syntax once. Like [Edit], it
+// converts values at execution time; referenced values are not deep copied.
+func CompileChanges(changes ...Change) (ChangeSet, error) {
+	steps := make([]compiledChange, len(changes))
+	for i, c := range changes {
+		if c.Operation() == "" {
+			return ChangeSet{}, changeError(i, c, errInvalidChange)
+		}
+		path, err := CompilePath(c.path)
+		if err != nil {
+			return ChangeSet{}, changeError(i, c, err)
+		}
+		steps[i] = compiledChange{Change: c, target: path}
+	}
+	return ChangeSet{steps: steps}, nil
+}
+
+// Edit applies the compiled changes using [Edit] rules.
+func (s ChangeSet) Edit(text string) (string, error) {
+	out, err := s.edit(text)
+	return string(out), err
+}
+
+// EditBytes is like [EditBytes] with precompiled paths.
+func (s ChangeSet) EditBytes(data []byte) ([]byte, error) {
+	return s.edit(string(data))
+}
+
+func (s ChangeSet) edit(text string) ([]byte, error) {
+	v, err := Parse(text)
+	if err != nil {
+		return nil, err
+	}
+	return s.marshal(nil, v)
+}
+
+// EditCompiledBytesInto is like [Parser.EditBytesInto] with precompiled
+// paths. The input and destination may overlap.
+func (p *Parser) EditCompiledBytesInto(dst, data []byte, changes ChangeSet) ([]byte, error) {
+	v, err := p.ParseBytes(data)
+	if err != nil {
+		return nil, err
+	}
+	return changes.marshal(dst[:0], v)
+}
+
+func (s ChangeSet) marshal(dst []byte, v *Value) ([]byte, error) {
+	for i, c := range s.steps {
+		if err := applyEdit(v, c.target, c.op, c.newKey, c.values); err != nil {
+			return nil, changeError(i, c.Change, err)
 		}
 	}
 	return v.MarshalTo(dst)

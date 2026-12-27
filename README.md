@@ -421,6 +421,26 @@ for _, data := range documents {
 该方法遵循 `p.SetMaxDepth` 的输入深度限制，并使上一次解析的树失效。
 自定义 `MarshalJSON` 回调中不要复用同一个解析器。
 
+对多份文档执行相同的修改时，可以在循环外预编译路径：
+
+```go
+plan, err := jtree.CompileChanges(changes...)
+if err != nil {
+    return err
+}
+for _, data := range documents {
+    dst, err = p.EditCompiledBytesInto(dst, data, plan)
+    if err != nil {
+        return err
+    }
+    fmt.Println(string(dst))
+}
+```
+
+也可以直接调用 `plan.Edit(text)` 或 `plan.EditBytes(data)`。编译时检查操作和路径语法，
+执行时按顺序转换值、解析负下标。修改值不会被深拷贝，并发共享 `ChangeSet` 时需确保
+这些值可安全并发读取，每个协程使用独立的解析器和输出缓冲区。
+
 ## 比较 JSON
 
 `Diff(before, after)` 返回按顺序执行的 `[]jtree.Change`，可交给 `Edit` 或

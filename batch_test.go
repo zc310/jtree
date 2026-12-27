@@ -47,10 +47,54 @@ func TestEditBytesInto(t *testing.T) {
 	}
 }
 
+func TestCompileChanges(t *testing.T) {
+	changes := []Change{WithInsert("a[0]", 5), WithAppend("a", 9), WithDelete("a[1]"),
+		WithSet("a[-1]", 7), WithRename("old", "new")}
+	plan, err := CompileChanges(changes...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	original := append([]Change(nil), changes...)
+	changes[0] = Change{}
+	var p Parser
+	for _, input := range []string{`{"a":[1],"old":1}`, `{"a":[2,3],"old":false}`} {
+		want, err := Edit(input, original...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, err := plan.Edit(input); err != nil || got != want {
+			t.Fatalf("Edit: %s, %v; want %s", got, err, want)
+		}
+		data := append(make([]byte, 0, 128), input...)
+		if got, err := plan.EditBytes(data); err != nil || string(got) != want || string(data) != input {
+			t.Fatalf("EditBytes: %s, %v", got, err)
+		}
+		if got, err := p.EditCompiledBytesInto(data, data, plan); err != nil || string(got) != want || &got[0] != &data[0] {
+			t.Fatalf("overlap: %s, %v", got, err)
+		}
+	}
+	if _, err := CompileChanges(Change{}); !errors.Is(err, errInvalidChange) {
+		t.Fatal(err)
+	}
+	if _, err := CompileChanges(original[0], WithDelete("a[")); !errors.Is(err, ErrInvalidPath) || !strings.Contains(err.Error(), "change 2") {
+		t.Fatal(err)
+	}
+	if out, err := plan.EditBytes([]byte(`{"a":1}`)); out != nil || !errors.Is(err, ErrTypeMismatch) {
+		t.Fatalf("invalid target: %s, %v", out, err)
+	}
+	if out, err := (ChangeSet{}).Edit(` [ 1 ] `); err != nil || out != "[1]" {
+		t.Fatalf("zero value: %s, %v", out, err)
+	}
+}
+
 func BenchmarkBatchBuffers(b *testing.B) {
 	data := []byte(`{"rows":[` + strings.Repeat(`{"id":123,"name":"Alice"},`, 500) + `null]}`)
 	changes := []Change{WithSet("rows[0].id", 1), WithSet("rows[-2].id", 2), WithDelete("rows[-1]")}
-	for _, mode := range []string{"EditBytes", "EditBytesInto"} {
+	plan, err := CompileChanges(changes...)
+	if err != nil {
+		b.Fatal(err)
+	}
+	for _, mode := range []string{"EditBytes", "EditBytesInto", "EditCompiledBytesInto"} {
 		b.Run(mode, func(b *testing.B) {
 			var p Parser
 			dst, err := p.EditBytesInto(make([]byte, 0, len(data)), data, changes...)
@@ -62,6 +106,8 @@ func BenchmarkBatchBuffers(b *testing.B) {
 			for i := 0; i < b.N; i++ {
 				if mode == "EditBytes" {
 					dst, err = EditBytes(data, changes...)
+				} else if mode == "EditCompiledBytesInto" {
+					dst, err = p.EditCompiledBytesInto(dst, data, plan)
 				} else {
 					dst, err = p.EditBytesInto(dst, data, changes...)
 				}
