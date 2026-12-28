@@ -1,6 +1,6 @@
 # jtree
 
-[![Go Reference](https://pkg.go.dev/badge/github.com/zc310/jtree.svg)](https://pkg.go.dev/github.com/zc310/jtree)
+[![Go Reference](https://img.shields.io/badge/GoDoc-reference-007d9c?style=for-the-badge&amp;logo=go)](https://pkg.go.dev/github.com/zc310/jtree) [![Coverage Status](https://img.shields.io/coverallsCoverage/github/zc310/jtree?branch=main&amp;style=for-the-badge)](https://coveralls.io/github/zc310/jtree?branch=main)
 
 一个 Go 风格的动态 JSON 库，支持路径读写、数组操作和 JSON 标准库互操作。
 当前模块要求 Go 1.18 或更高版本。JSON 解析由库内实现完成，语法和 Unicode
