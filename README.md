@@ -116,16 +116,19 @@ for _, data := range documents {
 
 ## XML 转 JSON
 
-`jtree.ParseXML(text)`、`jtree.ParseXMLBytes(data)` 和 `jtree.DecodeXML(reader)`
-直接生成 `*jtree.Value`。`DecodeXML` 逐个读取 XML 标记直到 EOF，结果树保存在内存中。
-字节切片在解析返回后即可修改。三个入口均可传入一个可选的 `jtree.XMLOptions`。
+导入 `github.com/zc310/jtree/xml`。批量解析时可使用 `var p xml.Parser`，调用同名方法复用节点。
+下次解析（即使失败）、`p.Reset()` 或 `p.Release()` 会使旧树失效，需保留时请先调用 `Clone()`。
+
+`xml.Parse(text)`、`xml.ParseBytes(data)` 和 `xml.Decode(reader)`
+直接生成 `*jtree.Value`。`xml.Decode` 逐个读取 XML 标记直到 EOF，结果树保存在内存中。
+字节切片在解析返回后即可修改。三个入口均可传入一个可选的 `xml.Options`。
 
 ```go
-v, err := jtree.ParseXML(`<user id="001">
+v, err := xml.Parse(`<user id="001">
     <age>28</age>
     <skill>Go</skill>
     <skill>Java</skill>
-</user>`, jtree.XMLOptions{InferTypes: true})
+</user>`, xml.Options{InferTypes: true})
 if err != nil {
     log.Fatal(err)
 }
@@ -809,7 +812,7 @@ process(v)
 每个对象或数组计一层，标量不增加深度。例如 `{"a":[0]}` 深度为 2。
 可设置 1～10000，传 0 恢复默认上限 10000。非法设置返回错误并保留原配置。
 `p.Reset()` 保留此设置，`p.Release()` 恢复默认值。该设置只影响此解析器
-后续的 JSON 读取，不影响 XML 和包级函数。
+后续的 JSON 读取，不影响包级函数。
 
 `p.DecodeArray` 的外层数组计一层，`p.DecodeEach` 对每个值单独计数。
 流式读取先由标准库识别完整元素，再检查自定义深度；过深的元素不会传入回调，
@@ -858,8 +861,7 @@ for _, data := range documents {
 它复用输入缓冲区，读取到 EOF 后校验整份文档，根值之后只允许空白。
 整份输入仍会保存在内存中；需要逐项处理时请使用 `p.DecodeArray` 或 `p.DecodeEach`。
 
-`p.Parse(text)`、`p.ParseBytes(data)`、`p.Decode(reader)`、`p.ParseXML(text)`、`p.ParseXMLBytes(data)`
-和 `p.DecodeXML(reader)` 共用节点缓存。下次调用任一方法时，上次的树和
+`p.Parse(text)`、`p.ParseBytes(data)` 和 `p.Decode(reader)` 共用节点缓存。下次调用任一方法时，上次的树和
 所有子节点都会失效，即使这次解析失败。需要保留的节点请提前调用 `Clone()`。
 `ParseBytes` 会复制输入，返回后即可修改 `data`。已有字符串时可用 `p.Parse` 省去这次复制。
 

@@ -88,9 +88,6 @@ func TestParserDepthLimit(t *testing.T) {
 	if _, err := p.DecodeLimit(strings.NewReader(deep), 2); !errors.Is(err, ErrInputLimit) {
 		t.Fatalf("expected byte limit first: %v", err)
 	}
-	if _, err := p.ParseXML(`<a><b><c/></b></a>`); err != nil {
-		t.Fatal(err)
-	}
 	if err := p.SetMaxDepth(0); err != nil {
 		t.Fatal(err)
 	}

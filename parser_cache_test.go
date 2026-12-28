@@ -49,12 +49,8 @@ func TestParserCacheLifecycle(t *testing.T) {
 		t.Fatal("Release retained cached state")
 	}
 	p.Release()
-	if _, err := p.ParseXML(`<a>ok</a>`); err != nil {
-		t.Fatal(err)
-	}
-	p.Reset()
 	if v, err := p.Parse(`[1]`); err != nil || mustJSON(t, v) != `[1]` {
-		t.Fatalf("reuse after XML: %v", err)
+		t.Fatalf("reuse after Release: %v", err)
 	}
 	p.Release()
 	if mustJSON(t, saved) != doc {
@@ -71,7 +67,6 @@ func TestParserClearsPartialTrees(t *testing.T) {
 		func() error { _, err := p.Decode(strings.NewReader(`[1,`)); return err },
 		func() error { _, err := p.DecodeLimit(strings.NewReader(doc), 50); return err },
 		func() error { _, err := p.DiffBytesInto(nil, []byte(doc), []byte(`{`)); return err },
-		func() error { _, err := p.ParseXML(`<a><b>text</b>`); return err },
 		func() error { return p.DecodeArray(strings.NewReader(`[1,`), func(int, *Value) error { return nil }) },
 	} {
 		if _, err := p.ParseBytes([]byte(doc)); err != nil {

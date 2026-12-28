@@ -8,7 +8,7 @@ import (
 	"unsafe"
 )
 
-// Parser reuses storage across JSON and XML documents. Its zero value is ready to use.
+// Parser reuses storage across JSON documents. Its zero value is ready to use.
 // A returned tree and all its nodes are valid only until Reset, Release or
 // the next parsing call, even if that call fails. Clone nodes before keeping them.
 // Do not copy a Parser after first use or use it concurrently.
@@ -30,7 +30,7 @@ var ErrDepthLimit = errors.New("exceeded max nesting depth")
 // SetMaxDepth limits nesting for subsequent JSON parsing calls, including
 // stream elements. Each array or object counts as one level, including the
 // outer array in DecodeArray. Zero restores the default of 10000.
-// Invalid limits leave the previous setting unchanged. XML is unaffected.
+// Invalid limits leave the previous setting unchanged.
 func (p *Parser) SetMaxDepth(limit int) error {
 	if limit < 0 || limit > jsonMaxNestingDepth {
 		return fmt.Errorf("jtree: JSON depth limit must be between 0 and %d", jsonMaxNestingDepth)
